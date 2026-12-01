@@ -12,10 +12,8 @@ import sys
 def main():
     workdir, port, mode, *arguments = sys.argv[1:]
     command = ['dlv', 'dap', f'--listen=127.0.0.1:{port}']
-    if mode == 'attach':
-        command = ['dlv', '--headless', f'--listen=127.0.0.1:{port}', '--api-version=2', 'attach', *arguments]
-    elif mode != 'dap':
-        raise SystemExit('Expected dap or attach')
+    if mode != 'dap' or arguments:
+        raise SystemExit('Expected dap')
 
     with (Path(workdir) / 'dap.lock').open('w') as lock:
         try:

@@ -94,6 +94,14 @@ LiquidMetal 模式保留原有就绪探测、Guest 命令执行和网络检查�
 
 `build` 读取 Firecracker 源码中的 `rust-toolchain.toml`，构建 Linux ARM64 musl 静态二进制，开发配置保留完整调试符号、关闭优化，并启用 Guest GDB feature。Linux Rust 工具链和 Cargo 缓存放在 `WORKDIR`，不复用 macOS 的 `.cargo` 或 `target`。
 
+### VM 启动路径断点
+
+选择 VSCode 配置 **FC: Boot microVM (Ubuntu Host)** 并按 F5。配置会在 Ubuntu Host 构建并启动 Firecracker，先停在 `firecracker::main`；再按 F5，会在 `firecracker-source/src/vmm/src/builder.rs` 的 `vmm::builder::build_and_boot_microvm` 停住。此时可检查 `vm_resources`、单步进入 `build_microvm_for_boot`，或继续到 `resume_vm()`，观察 vCPU 从暂停状态进入运行状态。当前绑定的 Firecracker 构建已包含该符号。此断点属于 **Firecracker 进程的 VMM 启动**；若要在 Guest Linux 内核入口暂停，使用下文的 `guest-debug` / `guest-gdb`。
+
+函数入口的首条指令属于 `debug!` 宏时，GDB 可能先显示 `logger/mod.rs`；调用栈顶部若仍是 `vmm::builder::build_and_boot_microvm`，说明 boot 断点已命中。单步越过日志宏即可回到 `builder.rs` 的函数体。
+
+调试链路为 VSCode C/C++ 扩展 → `gdb-pipe.sh` → Apple Container 标准输入输出 → Ubuntu Host 的 GDB → Firecracker 进程。与 gVisor Sentry 的 Delve DAP Attach 不同，这里由 GDB 启动被调试进程，入口和 VM 启动断点在运行前安装，无需先查询 PID。已有运行实例的 Attach 入口只能观察附加后的代码，可能错过早期启动路径。
+
 ```bash
 ./dev.sh debug
 ```
@@ -165,6 +173,28 @@ F5 的执行链路：VSCode → `FC: Build` task → `./dev.sh build` → `conta
 停在 `main` 时 API 尚未创建，先按 F5 继续，再执行 `./dev.sh api GET /machine-config`。调试会话结束后需重新 Launch；命令行启动则等待 `./dev.sh run` 输出 Guest 就绪。API 命令通过 `WORKDIR/api.socket` 连接 FC，curl 错误中的 `localhost port 80` 来自 HTTP 请求地址，不表示需要开放 TCP 80 端口。若在 API 处理过程中命中断点，请求会等待继续运行后返回。
 
 调试器运行在 Linux 中，源文件通过相同绝对路径共享到 macOS。GDB 控制的是用户态 VMM 进程。当前上游源码的 debug 构建会嵌入空 seccomp policy，这套配置用于本机开发实验。当前源码还要求 libseccomp 2.6.1，`build` 会按官方发布的 SHA256 校验并编译它，避免 Ubuntu 24.04 自带 2.5.x 缺少接口的问题。
+
+### virtio-blk 设备请求断点
+
+这条路径调试 Firecracker 宿主侧的 virtio 设备实现，不调试 Guest Linux 的 virtio 驱动。按上文打开 `runtimes/fc/output/debug.local.code-workspace`，选择 **FC: Serial without Agent (Ubuntu Host)** 并按 F5。`FC: Build` 会先编译带符号的 Firecracker；停在 `firecracker::main` 后按 F5 让 Guest 启动。此时不要另行执行 `./dev.sh run`，因为两者使用同一个 `WORKDIR`。
+
+Guest 启动后，在 `fc-debug` 终端执行 `./dev.sh console`。等串口进入 Guest shell 后，再在 `firecracker-source` 的下列位置设置断点，以免启动过程读取根盘时反复停住：
+
+| 位置 | 观察内容 |
+| --- | --- |
+| `src/vmm/src/devices/virtio/block/virtio/worker.rs` 的 `BlockWorker::process_queue` | 从 virtqueue 取出描述符链；观察 `head.index`、队列长度和 `add_used` |
+| `src/vmm/src/devices/virtio/block/virtio/request.rs` 的 `Request::parse` | 从描述符链解析请求类型、sector 和数据缓冲区 |
+| 同一文件的 `Request::process` | 执行块设备请求并处理完成结果 |
+
+在 **Guest 串口**运行一次直接读盘，触发上述断点：
+
+```bash
+dd if=/dev/vda of=/dev/null bs=4096 count=16 iflag=direct
+```
+
+断点暂停 Firecracker 时，Guest 的 `dd` 会等待；在 VSCode 中继续执行后才会完成。可沿着 `process_queue` → `Request::parse` → `Request::process` → `add_used` 跟踪一次请求。若只想观察指定的读盘请求，可在 Guest 启动完成后再启用断点。
+
+想看 Guest 如何通知设备，可查看 `src/vmm/src/device_manager/mmio.rs` 的 `register_mmio_virtio`：它把队列通知地址注册为 KVM `ioeventfd`。正常请求通知由 KVM 转给 eventfd，不一定进入普通的 MMIO 寄存器写处理函数；因此从 `process_queue` 入手更容易命中。调试 Guest 内核的 `virtio_blk` 驱动则使用下文的 `guest-debug` / `guest-gdb`，并提供与启动内核匹配的带符号 `vmlinux`。
 
 ### macOS 上的 rust-analyzer 后台构建错误
 

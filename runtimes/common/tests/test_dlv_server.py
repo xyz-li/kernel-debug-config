@@ -16,8 +16,9 @@ class DelveLifetimeTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         fake = self.root / 'dlv'
         fake.write_text('''#!/usr/bin/env python3
-import os, pathlib, signal, time
+import os, pathlib, signal, sys, time
 marker = pathlib.Path(os.environ['TEST_DLV_MARKER'])
+pathlib.Path(os.environ['TEST_DLV_ARGS']).write_text(' '.join(sys.argv[1:]))
 def stopped(*_):
     marker.write_text('detached')
     raise SystemExit(0)
@@ -28,7 +29,8 @@ while True:
 ''')
         fake.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ['PATH'],
-                        DEBUG_DLV_STDIN='1', TEST_DLV_MARKER=str(self.root / 'detached'))
+                        DEBUG_DLV_STDIN='1', TEST_DLV_MARKER=str(self.root / 'detached'),
+                        TEST_DLV_ARGS=str(self.root / 'arguments'))
 
     def start(self):
         process = subprocess.Popen([sys.executable, str(SERVER), str(self.root), '38697', 'dap'],
@@ -56,6 +58,11 @@ while True:
             process.stdin.close()
             self.assertEqual(process.wait(timeout=10), 0)
             self.assertEqual(marker.read_text(), 'detached')
+
+    def test_server_uses_dap_protocol(self):
+        self.start()
+        self.assertEqual((self.root / 'arguments').read_text(),
+                         'dap --listen=127.0.0.1:38697')
 
     def test_task_sigterm_detaches_its_child(self):
         process = self.start()

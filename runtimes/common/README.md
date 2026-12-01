@@ -8,7 +8,7 @@
 | [`guest/console.py`](guest/console.py) | 独立 PTY、Unix socket 串口和日志回放 |
 | [`guest/ssh.sh`](guest/ssh.sh) | 专用 SSH 密钥、固定主机公钥和命令参数传输 |
 | `bind.py` | 检查上游源码，保存本地绑定并生成 VSCode 工作区 |
-| `config.sh` | gVisor/Kata 共用的 Host、工具安装与命令传输 |
+| `config.sh` | gVisor/Kata/runc/containerd 共用的 Host、工具安装与命令传输 |
 | `dap_bridge.py` | macOS 到 Linux 的 Delve DAP 通道 |
 | `dlv_server.py` | Linux Delve 的会话锁与退出清理；转发断开时自动结束调试器 |
 | `mi-pipe.sh` | GDB/MI 输入转发；隔离暂停等辅助命令的标准输入 |

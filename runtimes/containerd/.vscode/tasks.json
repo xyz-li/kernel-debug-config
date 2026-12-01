@@ -1,0 +1,40 @@
+{
+  "version": "2.0.0",
+  "options": {"cwd": "${workspaceFolder}"},
+  "tasks": [
+    {"label": "containerd: Setup", "type": "shell", "command": "./dev.sh setup", "problemMatcher": []},
+    {"label": "containerd: Build", "type": "shell", "command": "./dev.sh build", "group": "build", "problemMatcher": []},
+    {"label": "containerd: Prepare environment", "type": "shell", "command": "./dev.sh prepare", "problemMatcher": []},
+    {
+      "label": "containerd: Start Delve DAP",
+      "type": "shell",
+      "command": "./dev.sh dap",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "containerd-dap",
+        "pattern": {"regexp": "^(.+):(\\d+):(\\d+): (error: .+)$", "file": 1, "line": 2, "column": 3, "message": 4},
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^DAP bridge listening at ",
+          "endsPattern": "^DAP server listening at: "
+        }
+      },
+      "presentation": {"panel": "dedicated"}
+    },
+    {
+      "label": "containerd: Prepare daemon debug",
+      "dependsOrder": "sequence",
+      "dependsOn": ["containerd: Build", "containerd: Prepare environment", "containerd: Start Delve DAP"],
+      "problemMatcher": []
+    },
+    {
+      "label": "containerd: Prepare CLI debug",
+      "dependsOrder": "sequence",
+      "dependsOn": ["containerd: Build", "containerd: Start Delve DAP"],
+      "problemMatcher": []
+    },
+    {"label": "containerd: List PIDs and tasks", "type": "shell", "command": "./dev.sh ps", "problemMatcher": []},
+    {"label": "containerd: Run BusyBox example", "type": "shell", "command": "./dev.sh example", "problemMatcher": []},
+    {"label": "containerd: Cleanup example", "type": "shell", "command": "./dev.sh cleanup", "problemMatcher": []}
+  ]
+}

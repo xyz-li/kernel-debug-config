@@ -14,7 +14,8 @@
         "GOPACKAGESDRIVER": "./tools/gopackagesdriver.sh"
       },
       "build.workspaceFiles": ["**/BUILD", "**/*.{bzl,bazel}"],
-      "build.directoryFilters": ["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-gvisor", "-output"]
+      "build.directoryFilters": ["-bazel-bin", "-bazel-out", "-bazel-testlogs", "-bazel-gvisor", "-output"],
+      "ui.navigation.importShortcut": "Definition"
     },
     "go.lintOnSave": "off",
     "go.vetOnSave": "off"

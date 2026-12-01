@@ -1,0 +1,80 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "runc: Launch CLI (remote Delve)",
+      "type": "go",
+      "debugAdapter": "dlv-dap",
+      "request": "launch",
+      "mode": "exec",
+      "host": "127.0.0.1",
+      "port": 38698,
+      "program": "${workspaceFolder}/bin/runc",
+      "args": ["--version"],
+      "stopOnEntry": true,
+      "substitutePath": [
+        {"from": "${workspaceFolder:runc-source}", "to": "${workspaceFolder:runc-source}"}
+      ],
+      "preLaunchTask": "runc: Prepare launch"
+    },
+    {
+      "name": "runc: Run OCI container (remote Delve)",
+      "type": "go",
+      "debugAdapter": "dlv-dap",
+      "request": "launch",
+      "mode": "exec",
+      "host": "127.0.0.1",
+      "port": 38698,
+      "program": "${workspaceFolder}/bin/runc",
+      "args": ["--root=/var/tmp/runc-debug/state", "run", "--bundle=/var/tmp/runc-debug/bundle", "runc-debug"],
+      "stopOnEntry": true,
+      "substitutePath": [
+        {"from": "${workspaceFolder:runc-source}", "to": "${workspaceFolder:runc-source}"}
+      ],
+      "preLaunchTask": "runc: Prepare container debug"
+    },
+    {
+      "name": "runc: Create OCI container (remote Delve)",
+      "type": "go",
+      "debugAdapter": "dlv-dap",
+      "request": "launch",
+      "mode": "exec",
+      "host": "127.0.0.1",
+      "port": 38698,
+      "program": "${workspaceFolder}/bin/runc",
+      "args": ["--root=/var/tmp/runc-debug/state", "create", "--bundle=/var/tmp/runc-debug/bundle", "runc-debug"],
+      "stopOnEntry": true,
+      "substitutePath": [
+        {"from": "${workspaceFolder:runc-source}", "to": "${workspaceFolder:runc-source}"}
+      ],
+      "preLaunchTask": "runc: Prepare container debug"
+    },
+    {
+      "name": "runc: Attach Go process (Linux PID)",
+      "type": "go",
+      "debugAdapter": "dlv-dap",
+      "request": "attach",
+      "mode": "${input:attachMode}",
+      "processId": "${input:linuxPid}",
+      "host": "127.0.0.1",
+      "port": 38698,
+      "substitutePath": [
+        {"from": "${workspaceFolder:runc-source}", "to": "${workspaceFolder:runc-source}"}
+      ],
+      "preLaunchTask": "runc: Start Delve DAP"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "attachMode",
+      "type": "pickString",
+      "description": "Step 1/2: select local (Delve runs in Ubuntu)",
+      "options": ["local"]
+    },
+    {
+      "id": "linuxPid",
+      "type": "promptString",
+      "description": "Step 2/2: Host runc Go process PID from ./dev.sh ps; not the container workload PID"
+    }
+  ]
+}

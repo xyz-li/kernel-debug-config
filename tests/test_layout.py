@@ -120,7 +120,7 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual((target / 'firecracker-debug').read_bytes(), b'local artifact')
 
     def test_runtime_workspaces_keep_sibling_upstream_sources(self):
-        for kind, template, source in [('fc', 'firecracker', 'firecracker'), ('ch', 'cloud-hypervisor', 'cloud-hypervisor'), ('kata', 'kata', 'kata-containers'), ('gv', 'gvisor', 'gvisor'), ('qemu', 'qemu', 'qemu')]:
+        for kind, template, source in [('fc', 'firecracker', 'firecracker'), ('ch', 'cloud-hypervisor', 'cloud-hypervisor'), ('kata', 'kata', 'kata-containers'), ('gv', 'gvisor', 'gvisor'), ('qemu', 'qemu', 'qemu'), ('runc', 'runc', 'runc'), ('containerd', 'containerd', 'containerd')]:
             directory = ROOT / 'runtimes' / kind
             workspace = json.loads((directory / f'{template}.code-workspace').read_text())
             folders = {folder['name']: (directory / folder['path']).resolve() for folder in workspace['folders']}

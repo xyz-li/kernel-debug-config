@@ -16,6 +16,7 @@ OUTPUT = ROOT / 'output'
 LOG = OUTPUT / 'console.log'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--existing', action='store_true')
+parser.add_argument('--boot', action='store_true', help='Verify the QEMU VM initialization breakpoint')
 args = parser.parse_args()
 
 
@@ -58,7 +59,11 @@ if json.loads(cli('status').stdout)['running']:
 cli('up' if args.existing else 'build', timeout=900)
 workspace = json.loads((OUTPUT / 'debug.local.code-workspace').read_text())
 source = next(Path(folder['path']) for folder in workspace['folders'] if folder['name'] == 'qemu-source')
-config = json.loads((ROOT / '.vscode/launch.json').read_text())['configurations'][1 if args.existing else 0]
+config_name = ('QEMU: Boot machine' if args.boot else
+               'QEMU: Debug existing build' if args.existing else
+               'QEMU: Build and debug')
+config = next(item for item in json.loads((ROOT / '.vscode/launch.json').read_text())['configurations']
+              if item['name'] == config_name)
 for key in ('type', 'preLaunchTask', 'postDebugTask'):
     config.pop(key, None)
 
@@ -149,6 +154,18 @@ try:
     request('next', dict(threadId=thread))
     stopped = until(lambda message: message.get('event') == 'stopped')
     request('continue', dict(threadId=stopped['body']['threadId']))
+    if args.boot:
+        stopped = until(lambda message: message.get('event') == 'stopped')
+        # cpptools reports GDB breakpoints installed by setupCommands as
+        # exceptions because it does not own those breakpoint IDs.
+        reason = stopped['body']['reason']
+        assert reason == 'breakpoint' or (reason == 'exception' and
+               'Hit breakpoint' in stopped['body'].get('text', '')), stopped
+        frames = request('stackTrace', dict(threadId=stopped['body']['threadId'], levels=5))['body']['stackFrames']
+        board = next(frame for frame in frames if 'qemu_init_board' in frame['name'])
+        assert board['source']['path'] == str(source / 'system/vl.c'), board
+        request('continue', dict(threadId=stopped['body']['threadId']))
+        print('QEMU qemu_init_board boot breakpoint passed', flush=True)
     wait_guest()
     print('QEMU main source breakpoint, argc inspection and single-step passed', flush=True)
     guest_command("curl -4 -fsSI --max-time 25 https://deb.debian.org/debian/ && printf 'persistent\\n' > /root/.qemu-runtime-smoke")

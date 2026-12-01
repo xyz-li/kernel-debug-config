@@ -60,9 +60,40 @@
         }
       ],
       "name": "gVisor: Attach Sentry or Gofer (Linux PID)",
-      "preLaunchTask": "gVisor: Attach Linux process",
+      "preLaunchTask": "gVisor: Start Delve DAP",
       "request": "attach",
-      "mode": "remote"
+      "mode": "${input:attachMode}",
+      "processId": "${input:linuxPid}"
+    },
+    {
+      "type": "go",
+      "debugAdapter": "dlv-dap",
+      "host": "127.0.0.1",
+      "port": 38697,
+      "substitutePath": [
+        {
+          "from": "${workspaceFolder:gvisor-source}",
+          "to": ""
+        }
+      ],
+      "name": "gVisor: Attach Sentry boot (Linux PID)",
+      "preLaunchTask": "gVisor: Start Delve DAP",
+      "request": "attach",
+      "mode": "${input:attachMode}",
+      "processId": "${input:linuxPid}"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "attachMode",
+      "type": "pickString",
+      "description": "Step 1/2: select local (Delve runs in Ubuntu); enter the PID at the next prompt",
+      "options": ["local"]
+    },
+    {
+      "id": "linuxPid",
+      "type": "promptString",
+      "description": "Step 2/2: Linux Sentry/Gofer PID from ./dev.sh boot-status or ps"
     }
   ]
 }

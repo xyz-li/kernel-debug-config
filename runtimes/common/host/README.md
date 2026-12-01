@@ -1,6 +1,6 @@
 # Ubuntu 调试 Host
 
-Firecracker、Cloud Hypervisor、gVisor 和 Kata 共用的 Ubuntu 24.04 ARM64 Host。镜像安装 systemd、GDB 和编译依赖，通过 Apple Container 的 KVM 嵌套虚拟化运行 Guest。
+Firecracker、Cloud Hypervisor、gVisor、Kata、runc 和 containerd 共用的 Ubuntu 24.04 ARM64 Host。镜像安装 systemd、GDB 和编译依赖，通过 Apple Container 的 KVM 嵌套虚拟化运行 Guest。runc 和 containerd 的示例直接使用 Host 的 namespace/cgroup，不依赖 KVM。
 
 从仓库根目录执行：
 

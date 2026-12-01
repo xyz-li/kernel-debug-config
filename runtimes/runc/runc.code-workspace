@@ -1,0 +1,12 @@
+{
+  "folders": [
+    {"name": "runc-debug", "path": "."},
+    {"name": "runc-source", "path": "../../../runc"}
+  ],
+  "settings": {
+    "debug.allowBreakpointsEverywhere": true,
+    "go.toolsEnvVars": {"GOOS": "linux"},
+    "go.lintOnSave": "off",
+    "go.vetOnSave": "off"
+  }
+}

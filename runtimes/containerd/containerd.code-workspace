@@ -1,0 +1,12 @@
+{
+  "folders": [
+    {"name": "containerd-debug", "path": "."},
+    {"name": "containerd-source", "path": "../../../containerd"}
+  ],
+  "settings": {
+    "debug.allowBreakpointsEverywhere": true,
+    "go.toolsEnvVars": {"GOOS": "linux", "CGO_ENABLED": "0"},
+    "go.lintOnSave": "off",
+    "go.vetOnSave": "off"
+  }
+}

@@ -27,6 +27,14 @@ git clone --recurse-submodules https://gitlab.com/qemu-project/qemu.git "$HOME/s
 
 已有构建选 **QEMU: Debug existing build**，跳过编译。两个入口均校验当前源码绑定及二进制摘要，避免使用其他源码的旧产物。源码中的断点使用 `/cache/qemu-source` 编译路径映射回 `qemu-source`。
 
+### VM 启动路径断点
+
+选择 **QEMU: Boot machine** 并按 F5。该配置沿用构建、独立容器和 GDB 管道，先停在 `qemu-source/system/main.c` 的 `main`；再按 F5，会在 `qemu-source/system/vl.c` 的 `qemu_init_board` 停住。该函数调用 `machine_run_board_init`，是当前绑定的 QEMU 11.1.3 创建板级设备的入口。可在此检查 `current_machine`、单步进入板级初始化，再继续到 Guest 运行。此断点属于 **QEMU 进程创建虚拟机**；Guest 内核断点应使用 [`kernel/`](../../kernel/README.md) 的 GDB 入口。
+
+C/C++ 调试适配器有时把启动命令中安装的 GDB 断点显示为 `exception`，并附带 `Hit breakpoint`。若调用栈顶部是 `qemu_init_board` 且位置在 `system/vl.c`，表示断点已命中，并非 QEMU 抛出异常。
+
+调试链路为 VSCode C/C++ 扩展 → `dev.sh pipe` → Apple Container 外层容器中的 GDB → QEMU 进程。GDB 在 QEMU 运行前安装断点，因此不会错过 `qemu_init_board`；这里不涉及 gVisor 的 Delve、`mode: local` 或 Sentry PID。
+
 QEMU 的 C 入口使用适配器的 `stopAtEntry`，避免手工插入同名 `main` 断点后被入口处理自动继续。运行中修改断点使用 GDB 原生 MI 中断，辅助控制命令不转发调试适配器的标准输入。
 
 ## 命令行和 Guest
@@ -68,6 +76,7 @@ Guest 默认 **1 CPU / 256 MiB**，通过 DHCP 配置网络，可运行 `curl -I
 python3 -m unittest discover -s runtimes/qemu/tests -v
 python3 -m unittest discover -s runtimes/common/tests -v
 python3 runtimes/qemu/tests/smoke_debug.py --existing
+python3 runtimes/qemu/tests/smoke_debug.py --existing --boot
 ```
 
 集成检查要求已安装 VSCode C/C++ 扩展、已绑定源码且本环境没有运行中的调试会话。它检查 QEMU main 源码映射、`argc`、单步、运行中添加 QMP 断点、调用栈和继续，随后验证 Debian HTTPS、调试退出时根盘正常关闭及写入数据重启保留。调试协议记录保存在 `output/runtime-dap-smoke.json`。

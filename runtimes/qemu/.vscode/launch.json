@@ -2,6 +2,34 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "QEMU: Boot machine",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "/cache/qemu-build/qemu-system-aarch64",
+      "cwd": "/cache/qemu-build",
+      "targetArchitecture": "arm64",
+      "MIMode": "gdb",
+      "preLaunchTask": "QEMU: Build",
+      "postDebugTask": "QEMU: Stop",
+      "stopAtEntry": true,
+      "externalConsole": false,
+      "pipeTransport": {
+        "pipeProgram": "${workspaceFolder}/dev.sh",
+        "pipeArgs": ["pipe"],
+        "debuggerPath": "/scripts/runtime/gdb-host.sh",
+        "quoteArgs": false
+      },
+      "setupCommands": [
+        {"text": "set pagination off"},
+        {"text": "set disable-randomization off"},
+        {"text": "-break-insert -f qemu_init_board", "ignoreFailures": false}
+      ],
+      "sourceFileMap": {
+        "/cache/qemu-source": {"editorPath": "${workspaceFolder:qemu-source}", "useForBreakpoints": true},
+        "/src/qemu": {"editorPath": "${workspaceFolder:qemu-source}", "useForBreakpoints": false}
+      }
+    },
+    {
       "name": "QEMU: Build and debug",
       "type": "cppdbg",
       "request": "launch",

@@ -11,11 +11,9 @@ import socket
 import subprocess
 import sys
 
-remote_command = ['dap']
 if len(sys.argv) != 1:
-    if len(sys.argv) != 3 or sys.argv[1] != '--attach' or not sys.argv[2].isascii() or not sys.argv[2].isdigit() or int(sys.argv[2]) <= 0:
-        raise SystemExit('Usage: dap_bridge.py [--attach LINUX_PID]')
-    remote_command = ['attach', str(int(sys.argv[2]))]
+    raise SystemExit('Usage: dap_bridge.py')
+remote_command = ['dap']
 
 machine = os.environ['MACHINE']
 directory = Path(os.environ['DEBUG_DIR'])
@@ -40,9 +38,9 @@ with socket.socket() as server:
         server.bind(('127.0.0.1', port))
     except OSError as error:
         if error.errno == errno.EADDRINUSE:
-            raise SystemExit(f'ERROR: Local debug port {port} is occupied. Stop the previous gVisor '
+            raise SystemExit(f'ERROR: Local debug port {port} is occupied. Stop the previous Delve '
                              'debug task with Tasks: Terminate Task, or press Ctrl+C in its '
-                             'dev.sh dap/attach terminal, then retry F5.') from None
+                             'dev.sh dap terminal, then retry F5.') from None
         raise
     server.listen(1)
     print(f'DAP bridge listening at 127.0.0.1:{port}; waiting for Linux Delve.', flush=True)

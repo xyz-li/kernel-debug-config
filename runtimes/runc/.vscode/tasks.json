@@ -1,0 +1,71 @@
+{
+  "version": "2.0.0",
+  "options": {"cwd": "${workspaceFolder}"},
+  "tasks": [
+    {
+      "label": "runc: Setup",
+      "type": "shell",
+      "command": "./dev.sh setup",
+      "problemMatcher": []
+    },
+    {
+      "label": "runc: Build",
+      "type": "shell",
+      "command": "./dev.sh build",
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "runc: Create OCI bundle",
+      "type": "shell",
+      "command": "./dev.sh bundle",
+      "problemMatcher": []
+    },
+    {
+      "label": "runc: Start Delve DAP",
+      "type": "shell",
+      "command": "./dev.sh dap",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "runc-dap",
+        "pattern": {
+          "regexp": "^(.+):(\\d+):(\\d+): (error: .+)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^DAP bridge listening at ",
+          "endsPattern": "^DAP server listening at: "
+        }
+      },
+      "presentation": {"panel": "dedicated"}
+    },
+    {
+      "label": "runc: Prepare launch",
+      "dependsOrder": "sequence",
+      "dependsOn": ["runc: Build", "runc: Start Delve DAP"],
+      "problemMatcher": []
+    },
+    {
+      "label": "runc: Prepare container debug",
+      "dependsOrder": "sequence",
+      "dependsOn": ["runc: Build", "runc: Create OCI bundle", "runc: Start Delve DAP"],
+      "problemMatcher": []
+    },
+    {
+      "label": "runc: List containers and PIDs",
+      "type": "shell",
+      "command": "./dev.sh ps",
+      "problemMatcher": []
+    },
+    {
+      "label": "runc: Stop example container",
+      "type": "shell",
+      "command": "./dev.sh stop",
+      "problemMatcher": []
+    }
+  ]
+}

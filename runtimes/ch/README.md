@@ -29,10 +29,13 @@ git clone https://github.com/cloud-hypervisor/cloud-hypervisor.git "$HOME/src/cl
 
 F5 依次执行 `CH: Build` → Linux 原生 Cargo 增量构建 → 准备独立 Guest 磁盘和网络 → Linux GDB → `cloud_hypervisor::main`。停在 main 时 Guest 还没有启动，按 F5 继续后再打开串口或 SSH。F10 单步跳过，F11 单步进入；修改源码后停止调试，再 F5 重新构建。构建失败时先修复错误，避免选择“仍然调试”使用旧二进制。
 
+选择 **CH: Boot VM (Ubuntu Host)** 时，先停在 `cloud_hypervisor::main`；再次按 F5 会停在 `vmm/src/vm.rs` 的 `vmm::vm::Vm::boot`。可在这里查看 VM 状态并单步进入 vCPU 启动，继续运行后串口会出现 Guest 登录提示。此配置使用串口模式；调试的是 Cloud Hypervisor 的 VMM 启动，Guest 内核源码断点使用下文的 `guest-debug` / `guest-gdb`。
+
 调试配置：
 
 | 配置 | 用法 |
 | --- | --- |
+| `CH: Boot VM (Ubuntu Host)` | 自动构建，依次停在 Rust main 和 VM boot |
 | `CH: Launch serial on Ubuntu Host (macOS)` | 明确选择串口模式，自动构建，停在 Rust main |
 | `CH: Launch ssh on Ubuntu Host (macOS)` | 明确选择 SSH 模式，自动构建，停在 Rust main |
 | `CH: Launch locally (Linux ARM64)` | Linux 原生 GDB 启动；模式取 `.env` |

@@ -4,12 +4,14 @@
 
 ```text
 kernel-debug-config/
-├── runtimes/                   # Firecracker / Cloud Hypervisor / QEMU / gVisor / Kata
+├── runtimes/                   # Firecracker / Cloud Hypervisor / QEMU / gVisor / Kata / runc / containerd
 │   ├── fc/                     # Firecracker 调试配置
 │   ├── ch/                     # Cloud Hypervisor 调试配置
 │   ├── qemu/                   # QEMU C 源码调试、独立 Debian 持久化 Guest
 │   ├── gv/                     # gVisor 调试配置
 │   ├── kata/
+│   ├── runc/                   # Go CLI、libcontainer 与 OCI 容器调试
+│   ├── containerd/             # daemon、ctr、runc-v2 shim 调试
 │   └── common/                 # Host、Guest 交互、绑定与调试通道
 ├── kernel/                     # Linux 内核构建和 QEMU/GDB 调试
 │   ├── dev.sh                  # 统一入口，版本/模块/rootfs 可选
@@ -24,11 +26,13 @@ kernel-debug-config/
 
 | 入口 | 内容 |
 | --- | --- |
-| [运行时调试](runtimes/README.md) | macOS → Ubuntu KVM Host 或 Linux 原生；VMM、Agent、runsc 源码断点 |
+| [运行时调试](runtimes/README.md) | macOS → Ubuntu Host 或 Linux 原生；VMM、Agent、runsc、runc、containerd 源码断点 |
 | [Linux 内核调试](kernel/README.md) | Apple container 中编译匹配的精简内核、模块和 rootfs，F5 自动启动 QEMU 并停在 `start_kernel` |
 | [轻量 Debian Guest](kernel/debian-container/README.md) | 1 CPU / 256 MiB，Debian APT、自动网络、ext4 持久化根盘 |
 | [网络实验](network/README.md) | 各实验的拓扑、部署脚本和配置 |
-| [公共 Ubuntu Host](runtimes/common/host/README.md) | 四种运行时共用的 Host 镜像与创建入口 |
+| [公共 Ubuntu Host](runtimes/common/host/README.md) | FC、CH、gVisor、Kata、runc、containerd 共用的 Host 镜像与创建入口 |
+
+启动路径断点分别见 [Firecracker VM 启动](runtimes/fc/README.md#vm-启动路径断点)、[QEMU VM 启动](runtimes/qemu/README.md#vm-启动路径断点)和 [gVisor Sentry boot](runtimes/gv/README.md#在-sentry-boot-开头设置断点)。前两者由 GDB 启动 VMM 进程并在创建虚拟机时暂停；gVisor 则由 Delve 附加独立的 Sentry 进程。
 
 从仓库根目录使用统一入口：
 
@@ -38,6 +42,8 @@ kernel-debug-config/
 ./runtimes/qemu/dev.sh bind /path/to/qemu
 ./runtimes/gv/dev.sh bind /path/to/gvisor
 ./runtimes/kata/dev.sh bind /path/to/kata-containers
+./runtimes/runc/dev.sh bind /path/to/runc
+./runtimes/containerd/dev.sh bind /path/to/containerd
 ./kernel/dev.sh bind /path/to/linux
 ./kernel/debian-container/dev.sh bind /path/to/linux
 ```
@@ -63,6 +69,8 @@ python3 tools/migrate_layout.py
 ```bash
 python3 -m unittest discover -s tests -v
 python3 -m unittest discover -s runtimes/common/tests -v
+python3 -m unittest discover -s runtimes/runc/tests -v
+python3 -m unittest discover -s runtimes/containerd/tests -v
 python3 -m unittest discover -s runtimes/fc/tests -v
 python3 -m unittest discover -s runtimes/ch/tests -v
 python3 -m unittest discover -s kernel/common/tests -v

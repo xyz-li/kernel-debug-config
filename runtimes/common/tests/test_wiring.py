@@ -13,23 +13,44 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class BindingTests(unittest.TestCase):
+    def test_containerd_uses_checkout_go_version_and_respects_an_override(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            common = root / 'runtimes/common'
+            common.mkdir(parents=True)
+            shutil.copy2(ROOT / 'common/config.sh', common / 'config.sh')
+            source = root / 'source'
+            source.mkdir()
+            (source / 'go.mod').write_text('module github.com/containerd/containerd/v2\n\ngo 1.27.0\n')
+            environment = dict(os.environ, DEBUG_KIND='containerd', SOURCE_DIR=str(source))
+            for key in ('GO_VERSION', 'DEBUG_PORT'):
+                environment.pop(key, None)
+            command = ['bash', '-c', 'source "$1"; printf "%s\\n" "$GO_VERSION" "$DEBUG_PORT"',
+                       'containerd-defaults', str(common / 'config.sh')]
+            result = subprocess.run(command, env=environment, check=True, text=True, capture_output=True)
+            self.assertEqual(result.stdout.splitlines(), ['1.27.0', '38699'])
+            result = subprocess.run(command, env=dict(environment, GO_VERSION='1.27.3'),
+                                    check=True, text=True, capture_output=True)
+            self.assertEqual(result.stdout.splitlines(), ['1.27.3', '38699'])
+
     def test_nested_environment_defaults_keep_sibling_checkouts(self):
         with tempfile.TemporaryDirectory() as temporary:
             parent = Path(temporary).resolve()
             environments = parent / 'config-repo/runtimes'
-            for kind in ('common', 'fc', 'gv', 'kata'):
+            for kind in ('common', 'fc', 'gv', 'kata', 'runc', 'containerd'):
                 (environments / kind).mkdir(parents=True)
             for relative in ('common/config.sh', 'fc/config.sh'):
                 shutil.copy2(ROOT / relative, environments / relative)
             clean_env = dict(os.environ)
-            for key in ('FC_SOURCE', 'AGENT_SOURCE', 'SOURCE_DIR', 'HOST_KERNEL', 'WORKDIR'):
+            for key in ('FC_SOURCE', 'AGENT_SOURCE', 'SOURCE_DIR', 'HOST_KERNEL', 'WORKDIR', 'GO_VERSION', 'DEBUG_PORT'):
                 clean_env.pop(key, None)
             fc = subprocess.run(['bash', '-c', 'source "$1"; printf "%s\\n" "$FC_SOURCE" "$AGENT_SOURCE" "$HOST_KERNEL"',
                                  'defaults-test', str(environments / 'fc/config.sh')],
                                 check=True, capture_output=True, text=True, env=clean_env)
             self.assertEqual(fc.stdout.splitlines(), [str(parent / 'firecracker'), str(parent / 'guest-agent'),
                                                       str(parent / 'containerization/kernel/vmlinux-arm64')])
-            for kind, checkout in [('gvisor', 'gvisor'), ('kata', 'kata-containers')]:
+            for kind, checkout in [('gvisor', 'gvisor'), ('kata', 'kata-containers'), ('runc', 'runc'),
+                                   ('containerd', 'containerd')]:
                 common = subprocess.run(['bash', '-c', 'source "$1"; printf "%s\\n" "$SOURCE_DIR" "$HOST_KERNEL" "$DEBUG_DIR" "$BIN_DIR" "$WORKDIR"',
                                          'defaults-test', str(environments / 'common/config.sh')],
                                         check=True, capture_output=True, text=True, env=dict(clean_env, DEBUG_KIND=kind))
@@ -47,7 +68,9 @@ class BindingTests(unittest.TestCase):
                                       ('gv', '.bazelversion', 'SOURCE_DIR'),
                                       ('kata', 'src/agent/Cargo.toml', 'SOURCE_DIR'),
                                       ('ch', 'vmm/src/lib.rs', 'CH_SOURCE'),
-                                      ('qemu', 'system/vl.c', 'QEMU_SOURCE')]:
+                                      ('qemu', 'system/vl.c', 'QEMU_SOURCE'),
+                                      ('runc', 'libcontainer/container_linux.go', 'SOURCE_DIR'),
+                                      ('containerd', 'cmd/containerd/main.go', 'SOURCE_DIR')]:
                 directory = root / kind
                 directory.mkdir()
                 source_name = {'fc': 'firecracker', 'ch': 'cloud-hypervisor', 'gv': 'gvisor'}.get(kind, kind)
@@ -116,7 +139,7 @@ print(Path(__file__).resolve().parents[1])
         self.assertEqual(result.stdout.split(b'\0')[:-1], [a.encode() for a in arguments])
 
     def test_launch_templates_reference_real_wrappers(self):
-        for kind in ('fc', 'gv', 'kata', 'ch', 'qemu'):
+        for kind in ('fc', 'gv', 'kata', 'ch', 'qemu', 'runc', 'containerd'):
             launch = json.loads((ROOT / kind / '.vscode/launch.json').read_text())
             tasks = json.loads((ROOT / kind / '.vscode/tasks.json').read_text())
             labels = {task['label'] for task in tasks['tasks']}
@@ -129,7 +152,7 @@ print(Path(__file__).resolve().parents[1])
                     self.assertTrue(Path(wrapper).is_file(), wrapper)
 
     def test_f5_task_dependencies_build_before_launch_and_preserve_attach_symbols(self):
-        for kind in ('fc', 'gv', 'kata', 'ch', 'qemu'):
+        for kind in ('fc', 'gv', 'kata', 'ch', 'qemu', 'runc', 'containerd'):
             directory = ROOT / kind
             tasks_file = json.loads((directory / '.vscode/tasks.json').read_text())
             tasks = {task['label']: task for task in tasks_file['tasks']}
@@ -159,16 +182,13 @@ print(Path(__file__).resolve().parents[1])
                 chain = commands(config['preLaunchTask']) if 'preLaunchTask' in config else []
                 if config['request'] == 'attach':
                     self.assertFalse(any(command.startswith('./dev.sh build') for command in chain), config['name'])
-                    if kind == 'gv':
-                        self.assertEqual(chain, ['./dev.sh'])
-                        self.assertEqual(config['mode'], 'remote')
-                        self.assertNotIn('processId', config)
-                        attach = tasks[config['preLaunchTask']]
-                        self.assertEqual(attach['type'], 'process')
-                        self.assertEqual(attach['args'], ['attach', '${input:linuxPid}'])
-                        self.assertTrue(attach['isBackground'])
-                        self.assertRegex('API server listening at: 127.0.0.1:38697',
-                                         attach['problemMatcher']['background']['endsPattern'])
+                    if kind in ('gv', 'runc', 'containerd'):
+                        self.assertEqual(chain, ['./dev.sh dap'])
+                        self.assertEqual(config['mode'], '${input:attachMode}')
+                        self.assertEqual(config['processId'], '${input:linuxPid}')
+                        self.assertTrue(tasks[config['preLaunchTask']]['isBackground'])
+                        inputs = {item['id']: item for item in launch['inputs']}
+                        self.assertEqual(inputs['attachMode']['options'], ['local'])
                     continue
                 if kind == 'qemu' and config['name'] == 'QEMU: Debug existing build':
                     self.assertEqual(chain, ['./dev.sh up'])
@@ -181,6 +201,26 @@ print(Path(__file__).resolve().parents[1])
                     ready = dap['problemMatcher']['background']['endsPattern']
                     self.assertRegex('DAP server listening at: 127.0.0.1:38697', ready)
                     self.assertIsNone(re.search(ready, 'DAP bridge listening at 127.0.0.1:38697'))
+                if kind == 'runc':
+                    expected = ['./dev.sh build']
+                    if 'OCI container' in config['name']:
+                        expected.append('./dev.sh bundle')
+                    self.assertEqual(chain, expected + ['./dev.sh dap'])
+                    dap = tasks['runc: Start Delve DAP']
+                    self.assertTrue(dap['isBackground'])
+                    ready = dap['problemMatcher']['background']['endsPattern']
+                    self.assertRegex('DAP server listening at: 127.0.0.1:38698', ready)
+                    self.assertIsNone(re.search(ready, 'DAP bridge listening at 127.0.0.1:38698'))
+                if kind == 'containerd':
+                    expected = ['./dev.sh build']
+                    if 'daemon' in config['name']:
+                        expected.append('./dev.sh prepare')
+                    self.assertEqual(chain, expected + ['./dev.sh dap'])
+                    dap = tasks['containerd: Start Delve DAP']
+                    self.assertTrue(dap['isBackground'])
+                    ready = dap['problemMatcher']['background']['endsPattern']
+                    self.assertRegex('DAP server listening at: 127.0.0.1:38699', ready)
+                    self.assertIsNone(re.search(ready, 'DAP bridge listening at 127.0.0.1:38699'))
                 if config['name'] == 'Kata: Standalone Agent RPC':
                     self.assertEqual(chain, ['./dev.sh build agent', './dev.sh bundle'])
                 if config['name'] == 'Kata: shim-ctl real VM':
@@ -190,7 +230,8 @@ print(Path(__file__).resolve().parents[1])
         for kind, filename, checkout in [('fc', 'firecracker', 'firecracker'),
                                          ('gv', 'gvisor', 'gvisor'), ('kata', 'kata', 'kata-containers'),
                                          ('ch', 'cloud-hypervisor', 'cloud-hypervisor'),
-                                         ('qemu', 'qemu', 'qemu')]:
+                                         ('qemu', 'qemu', 'qemu'), ('runc', 'runc', 'runc'),
+                                         ('containerd', 'containerd', 'containerd')]:
             directory = ROOT / kind
             workspace = json.loads((directory / f'{filename}.code-workspace').read_text())
             folders = {folder['name']: (directory / folder['path']).resolve() for folder in workspace['folders']}

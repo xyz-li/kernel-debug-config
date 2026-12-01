@@ -1,0 +1,49 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "containerd: Launch daemon (remote Delve)",
+      "type": "go",
+      "debugAdapter": "dlv-dap",
+      "request": "launch",
+      "mode": "exec",
+      "host": "127.0.0.1",
+      "port": 38699,
+      "program": "${workspaceFolder}/bin/containerd",
+      "args": ["--config=/var/tmp/containerd-debug/config.toml"],
+      "stopOnEntry": true,
+      "substitutePath": [{"from": "${workspaceFolder:containerd-source}", "to": "${workspaceFolder:containerd-source}"}],
+      "preLaunchTask": "containerd: Prepare daemon debug"
+    },
+    {
+      "name": "containerd: Launch ctr CLI (remote Delve)",
+      "type": "go",
+      "debugAdapter": "dlv-dap",
+      "request": "launch",
+      "mode": "exec",
+      "host": "127.0.0.1",
+      "port": 38699,
+      "program": "${workspaceFolder}/bin/ctr",
+      "args": ["--version"],
+      "stopOnEntry": true,
+      "substitutePath": [{"from": "${workspaceFolder:containerd-source}", "to": "${workspaceFolder:containerd-source}"}],
+      "preLaunchTask": "containerd: Prepare CLI debug"
+    },
+    {
+      "name": "containerd: Attach daemon or shim (Linux PID)",
+      "type": "go",
+      "debugAdapter": "dlv-dap",
+      "request": "attach",
+      "mode": "${input:attachMode}",
+      "processId": "${input:linuxPid}",
+      "host": "127.0.0.1",
+      "port": 38699,
+      "substitutePath": [{"from": "${workspaceFolder:containerd-source}", "to": "${workspaceFolder:containerd-source}"}],
+      "preLaunchTask": "containerd: Start Delve DAP"
+    }
+  ],
+  "inputs": [
+    {"id": "attachMode", "type": "pickString", "description": "Step 1/2: select local (Delve runs in Ubuntu)", "options": ["local"]},
+    {"id": "linuxPid", "type": "promptString", "description": "Step 2/2: daemon or shim Host PID from ./dev.sh ps; not the task workload PID"}
+  ]
+}

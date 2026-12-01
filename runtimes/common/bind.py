@@ -12,11 +12,12 @@ import sys
 root = Path(__file__).resolve().parent.parent
 kind, source_arg = sys.argv[1:]
 kind = {"firecracker": "fc", "cloud-hypervisor": "ch", "gvisor": "gv"}.get(kind, kind)
-if kind not in {"fc", "gv", "kata", "ch", "qemu"}:
-    raise SystemExit("Expected fc, ch, gv, kata or qemu")
+if kind not in {"fc", "gv", "kata", "ch", "qemu", "runc", "containerd"}:
+    raise SystemExit("Expected fc, ch, gv, kata, qemu, runc or containerd")
 source = Path(source_arg).expanduser().resolve(strict=True)
 marker = {"fc": "src/firecracker/Cargo.toml", "gv": ".bazelversion", "kata": "src/agent/Cargo.toml",
-          "ch": "vmm/src/lib.rs", "qemu": "system/vl.c"}[kind]
+          "ch": "vmm/src/lib.rs", "qemu": "system/vl.c", "runc": "libcontainer/container_linux.go",
+          "containerd": "cmd/containerd/main.go"}[kind]
 if not (source / marker).is_file():
     raise SystemExit(f"Not the expected {kind} checkout: missing {marker}")
 directory = root / kind
