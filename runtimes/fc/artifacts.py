@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Fetch a complete ARM64 CI artifact pair using paginated S3 listings."""
+"""Fetch the Ubuntu ARM64 root filesystem from Firecracker CI."""
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -52,27 +51,21 @@ def download(key, path):
 
 def main():
     directory = Path(sys.argv[1])
-    kernel = Path(os.environ["KERNEL"])
     squashfs = directory / "ubuntu.squashfs"
-    if kernel.is_file() and kernel.stat().st_size and squashfs.is_file() and squashfs.stat().st_size:
+    if squashfs.is_file() and squashfs.stat().st_size:
         return
     _, prefixes = listing("firecracker-ci/", "/")
     for prefix in sorted(prefixes, reverse=True):
         keys, _ = listing(prefix + "aarch64/")
-        kernels = [k for k in keys if re.fullmatch(r"vmlinux-\d+\.\d+\.\d+", k.rsplit("/", 1)[-1])]
         roots = [k for k in keys if re.fullmatch(r"ubuntu-\d+\.\d+\.squashfs", k.rsplit("/", 1)[-1])]
-        if not kernels or not roots:
+        if not roots:
             continue
         numeric = lambda key: tuple(map(int, re.findall(r"\d+", key.rsplit("/", 1)[-1])))
-        kernel_key, root_key = max(kernels, key=numeric), max(roots, key=numeric)
-        if not kernel.is_file() or not kernel.stat().st_size:
-            kernel.parent.mkdir(parents=True, exist_ok=True)
-            download(kernel_key, kernel)
-        if not squashfs.is_file() or not squashfs.stat().st_size:
-            download(root_key, squashfs)
-        (directory / "artifacts.json").write_text(json.dumps({"kernel": kernel_key, "rootfs": root_key}, indent=2) + "\n")
+        root_key = max(roots, key=numeric)
+        download(root_key, squashfs)
+        (directory / "artifacts.json").write_text(json.dumps({"rootfs": root_key}, indent=2) + "\n")
         return
-    raise RuntimeError("No complete ARM64 kernel and Ubuntu SquashFS artifact set found")
+    raise RuntimeError("No ARM64 Ubuntu SquashFS artifact found")
 
 
 if __name__ == "__main__":

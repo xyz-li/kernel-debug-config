@@ -15,12 +15,13 @@ Usage: ./dev.sh [--mode liquidmetal|serial|ssh] COMMAND [arguments]
   import        Import base guest artifacts from the existing Alpine machine
   doctor        Check Linux/KVM, dependencies and cached artifacts
   setup         Install Linux dependencies; import existing agent/release binaries
-  build         Build Firecracker with Rust symbols and the guest GDB feature
+  build         Build Firecracker with GDB support and prepare the default Guest kernel
+  guest-kernel  Build the default ARM64 Guest Image and matching vmlinux
   prepare       Prepare kernel, rootfs and JSON; does not start a VM
   run           Start an isolated microVM; Ctrl+C cleans its TAP/NAT rules
   debug         Launch Firecracker under GDB (break at main)
   guest-debug   Boot paused at guest entry, waiting for kernel GDB
-  guest-gdb     Connect GDB to guest; set VMLINUX to the matching unstripped ELF
+  guest-gdb     Connect GDB to the Guest using matching vmlinux; accepts GDB options
   console       Open the guest serial console; Ctrl+] disconnects
   ssh [CMD...]  Open a guest SSH shell or run a command (ssh mode)
   exec CMD...   Run through LiquidMetal vsock or SSH, according to active mode
@@ -99,7 +100,7 @@ case ${1:-help} in
     host-create) create_host ;;
     import) import_existing ;;
     setup) import_agents; linux setup ;;
-    doctor|build|prepare|run|debug|guest-debug|guest-gdb|console|ssh|exec|check|api|stop) linux "$@" ;;
+    doctor|build|guest-kernel|prepare|run|debug|guest-debug|guest-gdb|console|ssh|exec|check|api|stop) linux "$@" ;;
     shell)
         if [[ $(uname -s) == Darwin ]]; then
             exec container machine run -n "$MACHINE" --root -it -- /bin/bash

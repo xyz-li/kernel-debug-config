@@ -22,12 +22,14 @@ install_deps() {
     if command -v apk >/dev/null; then
         apk --timeout 30 add --no-cache bash ca-certificates curl python3 file coreutils util-linux \
             e2fsprogs e2fsprogs-extra squashfs-tools iproute2 iptables gdb openssh-client \
-            rustup build-base linux-headers cmake perl pkgconf git clang-dev libseccomp-dev gperf
+            rustup build-base linux-headers cmake perl pkgconf git clang-dev libseccomp-dev gperf \
+            bc bison flex elfutils-dev openssl-dev xz tar
     elif command -v apt-get >/dev/null; then
         export DEBIAN_FRONTEND=noninteractive
         local packages=(bash ca-certificates curl python3 file \
             coreutils util-linux e2fsprogs squashfs-tools iproute2 iptables gdb openssh-client \
-            build-essential linux-libc-dev cmake perl pkg-config musl-tools git libclang-dev libseccomp-dev gperf)
+            build-essential linux-libc-dev cmake perl pkg-config musl-tools git libclang-dev libseccomp-dev gperf \
+            bc bison flex libelf-dev libssl-dev xz-utils)
         local missing=() package
         for package in "${packages[@]}"; do
             if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true) != installed ]]; then
@@ -78,6 +80,7 @@ PY
         if [[ -x "$tool" ]]; then file "$tool"; else log "MISSING $tool"; fi
     done
     log "Guest mode: $GUEST_MODE; sources: $FC_SOURCE"
+    log "Guest kernel: $KERNEL"
     log "Artifacts: $WORKDIR; reuse: $EXISTING_LAB"
     return "$errors"
 }
@@ -185,17 +188,28 @@ assert all(flag in ('0', '1') for flag in flags), 'Flags must be 0 or 1'
 PY
 }
 
+ensure_guest_kernel() {
+    if [[ "$KERNEL" == "$GUEST_IMAGE" ]]; then
+        if [[ ! -s "$GUEST_IMAGE" || ! -s "$GUEST_TREE/vmlinux" || ! -f "$GUEST_TREE/.fc-ready" ]]; then
+            log "Building Linux $GUEST_RELEASE Guest Image and vmlinux"
+            bash "$FC_DIR/build-guest-kernel.sh"
+        fi
+    elif [[ ! -s "$KERNEL" ]]; then
+        fail "Missing custom ARM64 Image: $KERNEL"
+    fi
+}
+
 prepare() {
     validate
+    ensure_guest_kernel
     [[ -x "$FC_BIN" ]] || fail 'Run setup and build, or set FC_BIN to bin/firecracker-release.'
     if [[ "$GUEST_MODE" == liquidmetal ]]; then
         [[ -x "$AGENT_BIN" && -x "$VSOCK_CONNECT" ]] || fail 'LiquidMetal mode needs guest-agent and vsock-connect; run setup.'
     elif [[ "$GUEST_MODE" == ssh ]]; then ensure_ssh_keys; fi
     local file source fingerprint old_fingerprint=
     # Reuse only base artifacts, never the writable disk of an existing VM.
-    for file in guest-Image rootfs.ext4 ubuntu.squashfs; do
+    for file in rootfs.ext4 ubuntu.squashfs; do
         case $file in
-            guest-Image) source=$EXISTING_LAB/guest-vmlinux; file=$KERNEL ;;
             rootfs.ext4) source=$EXISTING_LAB/$file; file=$BASE_ROOTFS ;;
             *) source=$EXISTING_LAB/$file; file=$WORKDIR/$file ;;
         esac
@@ -206,8 +220,8 @@ prepare() {
             mv "$file.part" "$file"
         fi
     done
-    if [[ ! -s "$KERNEL" || ! -s "$BASE_ROOTFS" ]]; then
-        KERNEL="$KERNEL" python3 "$FC_DIR/artifacts.py" "$WORKDIR"
+    if [[ ! -s "$BASE_ROOTFS" && ! -s "$WORKDIR/ubuntu.squashfs" ]]; then
+        python3 "$FC_DIR/artifacts.py" "$WORKDIR"
     fi
     python3 - "$KERNEL" <<'PY'
 import sys
@@ -408,7 +422,7 @@ PY
     printf '%s\n' "$FC_PID" > "$WORKDIR/firecracker.pid"
     log "Firecracker PID=$FC_PID; API=$API_SOCKET; console=$WORKDIR/console.log"
     if [[ "$GUEST_DEBUG" == 1 ]]; then
-        log 'Guest waits for GDB. In another terminal: VMLINUX=/matching/vmlinux ./dev.sh guest-gdb'
+        log 'Guest waits for GDB. In another terminal: ./dev.sh guest-gdb'
     elif [[ "$GUEST_MODE" == serial ]]; then
         log 'Serial Guest started; no Agent readiness check. Use dev.sh console (root autologin).'
     else
@@ -446,7 +460,17 @@ case "$COMMAND" in
         log "Imported base artifacts to $destination" ;;
     setup) setup ;;
     doctor) doctor ;;
-    build) build_fc ;;
+    build)
+        build_fc
+        if [[ "$KERNEL" == "$GUEST_IMAGE" ]]; then
+            exec 9> "$WORKDIR/run.lock"
+            flock -n 9 || fail 'Stop the VM before preparing its kernel.'
+            ensure_guest_kernel
+        fi ;;
+    guest-kernel)
+        exec 9> "$WORKDIR/run.lock"
+        flock -n 9 || fail 'Stop the VM before rebuilding its kernel.'
+        bash "$FC_DIR/build-guest-kernel.sh" ;;
     prepare)
         exec 9> "$WORKDIR/run.lock"
         flock -n 9 || fail 'VM is running; refusing to replace its writable disk.'
@@ -456,7 +480,12 @@ case "$COMMAND" in
     guest-debug) GUEST_DEBUG=1; run_vm ;;
     guest-gdb)
         [[ -s "$VMLINUX" ]] || fail 'Set VMLINUX to the unstripped ELF matching KERNEL.'
-        exec gdb -q "$VMLINUX" -ex "target remote $GDB_SOCKET" ;;
+        [[ -S "$GDB_SOCKET" ]] || fail 'Start ./dev.sh guest-debug first.'
+        if [[ "$VMLINUX" == "$GUEST_TREE/vmlinux" ]]; then
+            local_image=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["boot-source"]["kernel_image_path"])' "$WORKDIR/config.json")
+            [[ "$local_image" -ef "$GUEST_IMAGE" ]] || fail 'This Guest uses a custom Image. Set its matching VMLINUX.'
+        fi
+        exec gdb -q "$VMLINUX" -ex "target remote $GDB_SOCKET" "$@" ;;
     console) exec python3 "$FC_DIR/../common/guest/console.py" connect "$CONSOLE_SOCKET" ;;
     ssh)
         load_session

@@ -17,7 +17,7 @@ cd kernel-debug-config/runtimes/fc
 ./dev.sh run
 ```
 
-不从旧 machine 导入时，`run` 会在准备阶段尝试下载缺少的 Guest 内核/rootfs。LiquidMetal 模式需要另外备好 Agent 二进制；串口和 SSH 模式不依赖 Agent。
+默认 Guest 内核固定为 **Linux 6.18.68 LTS**。已有 Host 升级时先执行一次 `./dev.sh setup` 安装内核编译依赖。`build`、`prepare` 和 `run` 缺少默认内核时会自动构建；缺少 Ubuntu 根盘及其基础镜像时会下载 SquashFS。LiquidMetal 模式需要另外备好 Agent 二进制；串口和 SSH 模式不依赖 Agent。
 
 另一个终端：
 
@@ -215,22 +215,47 @@ FC 的公开工作区模板默认采用“macOS 源码解析、Ubuntu 编译”�
 
 这个配置保留基础语法和源码导航；依赖构建脚本生成的代码、过程宏展开及完整类型诊断会受限。需要完整分析时，在配置好依赖的 Linux 环境中打开源码，并将上述后三项恢复为 `true`。`overly long loop turn` 是分析耗时提示，应与 Linux 依赖构建失败分别判断。
 
-## Guest 内核断点
+## Guest 内核构建与断点
 
-这是另一条调试路径，需要 `gdb` feature 的 Firecracker，以及同一次内核构建生成的原始 ARM64 `Image` 和未剥离符号的 ELF `vmlinux`。下载缓存中的 `guest-vmlinux` 实际上是 raw Image，不能当作 GDB 符号文件。
+首次构建在 Linux Host 上下载 [Linux 6.18.68](https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.68.tar.xz)，按脚本内固定的 SHA256 校验，也可以事先将同名压缩包放入本目录的 `output/guest/`。配置来自 `FC_SOURCE/resources/guest_configs/microvm-kernel-ci-aarch64-6.18.config`，请使用包含该文件的 Firecracker 源码。脚本启用 DWARF 4、4 KiB 页和内建驱动。源码、编译缓存和符号文件保存在 Host 的 `WORKDIR/linux-6.18.68/`，实测约占 4.5 GiB。
+
+`./dev.sh guest-kernel` 可以单独构建或在修改内核源码后增量编译。该命令每次都从 Firecracker 配置重新生成 `.config`。日常 `./dev.sh build` 和 F5 复用完整的构建结果。旧的 `guest-Image` 和导入的 `guest-vmlinux` 不会覆盖默认内核。若 Host 保留了旧镜像，可通过 `KERNEL=/var/tmp/fc-debug-config/guest-Image ./dev.sh run` 临时回退。
+
+使用带 `gdb` feature 的 Firecracker 调试 Guest，在 `runtimes/fc` 下分别执行以下命令。
 
 ```bash
-# 终端 1：KERNEL 必须是可启动的原始 Image
-KERNEL=/path/to/output/Image ./dev.sh guest-debug
+# 终端 1，启动单 vCPU 并等待连接
+./dev.sh guest-debug
 
-# 终端 2：VMLINUX 是与 Image 匹配的 ELF
-VMLINUX=/path/to/output/vmlinux ./dev.sh guest-gdb
+# 终端 2，自动加载同次构建的 vmlinux
+./dev.sh guest-gdb
 ```
 
 ```gdb
 hbreak start_kernel
 continue
+list
+p init_task.pid
+x/s linux_banner
+stepi
+hbreak run_init_process
+continue
+bt 3
+info args
+continue
 ```
+
+最后一次继续运行后，保持 GDB 连接，在另一终端执行 `./dev.sh exec uname -r` 和 `./dev.sh check`。早期启动时，GDB 回溯可能在汇编入口停止。在 `run_init_process` 可以查看 `/sbin/init` 参数和调用栈。
+
+也可以在终端 1 启动 `guest-debug` 后，在终端 2 运行以下自动检查。它会验证版本、软硬件断点、源码位置、变量、单步和 init 参数，并在进入用户空间前断开。
+
+```bash
+./dev.sh guest-gdb -batch -x "$PWD/tests/smoke_guest.gdb"
+```
+
+断开 GDB 后 Firecracker 会开始退出。如果终端 1 仍在等待，请在终端 2 执行 `./dev.sh stop`，等终端 1 返回后再启动下一次调试。
+
+调试自定义内核时，在第一个终端设置 `KERNEL=/path/to/Image`，在第二个终端设置 `VMLINUX=/path/to/vmlinux`。两者须来自同一次构建，路径在 Linux Host 内可见。旧版 CI 的 `guest-vmlinux` 实为原始 Image，无法提供 GDB 符号。
 
 内核至少启用 `CONFIG_DEBUG_INFO=y`、`CONFIG_FRAME_POINTER=y`，网络/磁盘/vsock 驱动需内建，例如 `CONFIG_VIRTIO_MMIO=y`、`CONFIG_VIRTIO_BLK=y`、`CONFIG_VIRTIO_NET=y`、`CONFIG_VIRTIO_VSOCKETS=y`、`CONFIG_EXT4_FS=y`、`CONFIG_SERIAL_8250=y`、`CONFIG_SERIAL_8250_CONSOLE=y`、`CONFIG_SERIAL_OF_PLATFORM=y`。默认 `nokaslr`，Guest 调试模式使用单 vCPU。入口处页表尚未建立时先用硬件断点。
 
@@ -247,6 +272,8 @@ continue
 | `SSH_PORT` | `22` | Guest 专用 SSH 服务端口 |
 | `SSH_IDENTITY` | `WORKDIR/ssh/id_ed25519` | Linux Host 上的专用无口令客户端密钥 |
 | `EXISTING_LAB` | `runtimes/fc/output/import` 的绝对路径 | 由 `dev.sh import` 导入的基础产物 |
+| `KERNEL` | `WORKDIR/linux-6.18.68/arch/arm64/boot/Image` | Guest 的原始 ARM64 内核 |
+| `VMLINUX` | `WORKDIR/linux-6.18.68/vmlinux` | 默认内核对应的 ELF 调试符号 |
 | `FC_BIN` | `runtimes/fc/bin/firecracker-debug` | 使用本次源码构建 |
 | `TAP_DEV` | `fc-debug0` | 独立 TAP |
 | `HOST_IP` / `GUEST_IP` | `172.16.51.1` / `172.16.51.2` | `/30` 子网，避开旧实例 `172.16.50.0/30` |
@@ -262,7 +289,8 @@ fc/
 ├── run-firecracker.sh        # 环境检查、构建、启动、调试、验证与清理
 ├── inject-fc-rootfs.sh        # 离线注入 Agent、systemd 服务、网络与 DNS
 ├── config.sh / .env.example  # 集中配置
-├── artifacts.py              # 无本地缓存时下载官方 ARM64 CI 产物
+├── build-guest-kernel.sh     # 构建 ARM64 Image 和 vmlinux
+├── artifacts.py              # 无本地缓存时下载 ARM64 Ubuntu SquashFS
 ├── .vscode/                  # GDB 连接配置与任务
 ├── gdb-pipe.sh / gdb-host.sh  # macOS → Ubuntu 的 GDB MI 管道
 ├── firecracker.code-workspace
@@ -279,11 +307,11 @@ Ubuntu 官方基础镜像没有 `/sbin/init`，所以共享 Host 镜像通过 `c
 
 启动器使用 `flock`，拒绝重复启动和修改运行中的镜像。退出时只清理本次创建的 TAP、带注释的 iptables 规则及 Socket；不会清空防火墙，也不会关闭其他实例需要的全局 IPv4 forwarding。进程异常遭到 SIGKILL 时无法执行清理，先确认对应进程已退出，再处理 `WORKDIR` 的残留 Socket/TAP。
 
-首次缺少缓存时，从 Firecracker 官方 S3 CI 下载，使用临时文件与长度检查，验证 ARM64 Image 魔数和 ext4 文件系统。这些检查不等于签名验证。Linux Host 没有现成 Agent 时，可以在 `guest-agent` 仓库执行 `make release`，再将 Linux ARM64 两个产物复制到 `runtimes/fc/bin/guest-agent` 与 `runtimes/fc/bin/vsock-connect`。
+缺少根盘缓存时，从 Firecracker 官方 S3 CI 下载 Ubuntu SquashFS，使用临时文件与长度检查。启动前验证 ARM64 Image 魔数，注入后检查 ext4 文件系统。这些检查不等于签名验证。Linux Host 没有现成 Agent 时，可以在 `guest-agent` 仓库执行 `make release`，再将 Linux ARM64 两个产物复制到 `runtimes/fc/bin/guest-agent` 与 `runtimes/fc/bin/vsock-connect`。
 
 ## 参考
 
-已验证的功能：Ubuntu 24.04.5 ARM64 Host 的 KVM 创建、带符号的 Firecracker 源码构建、VSCode C/C++ 调试适配器远程命中 `firecracker::main`（`main.rs:108`）并读取调用栈；继续运行后 Guest Agent、网关、外网和 DNS 检查全部通过。停止调试后释放镜像锁并清理本次网络资源。Guest 内核 GDB 需要另行提供匹配的 `Image` / `vmlinux`，本次未验证内核源码断点。
+已验证的功能：Ubuntu 24.04.5 ARM64 Host 的 KVM 创建、带符号的 Firecracker 源码构建、VSCode C/C++ 调试适配器远程命中 `firecracker::main`（`main.rs:108`）并读取调用栈；继续运行后 Guest Agent、网关、外网和 DNS 检查全部通过。停止调试后释放镜像锁并清理本次网络资源。Linux 6.18.68 已实测 Guest GDB 断点 `start_kernel`、`do_one_initcall`、`kernel_init` 和 `run_init_process`，支持读取变量、单步和继续启动至用户空间。
 
 新增模式已验证：不提供 Agent 二进制也能启动串口和 SSH Guest；串口 root 自动登录、双向命令与重连回放、SSH 专用密钥认证和命令参数保留均通过。VSCode C/C++ 调试适配器已分别启动两种新模式、命中 FC main 并读取调用栈，继续后串口命令可执行，SSH 的网关、外网和 DNS 检查通过，断开后清理调试进程、串口与网络资源。LiquidMetal 模式的 Guest 启动、vsock 命令和网络检查也已回归验证。
 
