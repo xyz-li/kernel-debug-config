@@ -18,6 +18,17 @@ class SourceTests(unittest.TestCase):
         (path / 'Makefile').write_text('VERSION = 6\nPATCHLEVEL = '+minor+'\nSUBLEVEL = '+sublevel+'\n')
         (path / 'init/main.c').touch()
 
+    def test_fresh_environment_uses_lts_and_respects_bound_sources(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {}, clear=True):
+            root = Path(temporary)
+            selected, release, _ = sources.select(root, {})
+            self.assertEqual(release, '6.18.68')
+            self.assertEqual(selected, root / 'output/sources/6.18.68/tree/linux-6.18.68')
+            existing = root / 'local-linux'
+            self.tree(existing)
+            self.assertEqual(sources.select(root, {'source': str(existing)})[:2],
+                             (existing.resolve(), None))
+
     def test_requested_version_reuses_bound_tree_but_explicit_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {}, clear=True):
             root = Path(temporary)

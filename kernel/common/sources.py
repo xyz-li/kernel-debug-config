@@ -12,12 +12,12 @@ import tarfile
 import tempfile
 import urllib.request
 
-DEFAULT_VERSION = '6.1.102'
+DEFAULT_VERSION = '6.18.68'
 
 
 def version(value):
     if not isinstance(value, str) or not re.fullmatch(r'[6-9]\.\d+(?:\.\d+)?', value):
-        raise ValueError('KERNEL_VERSION must be an exact stable release, for example 6.1.102 or 6.6')
+        raise ValueError('KERNEL_VERSION must be an exact stable release, for example 6.18.68 or 6.18')
     return value
 
 

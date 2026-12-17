@@ -93,19 +93,19 @@
       "preLaunchTask": "Kata: Prepare Agent RPC"
     },
     {
-      "name": "Kata: shim-ctl real VM",
+      "name": "Kata: Firecracker VM lifecycle",
       "type": "cppdbg",
       "request": "launch",
       "targetArchitecture": "arm64",
-      "program": "${workspaceFolder}/bin/shim-ctl-debug",
+      "program": "${workspaceFolder}/bin/kata-vm-debug",
       "args": [],
-      "cwd": "/var/tmp/kata-debug/bundle",
+      "cwd": "${workspaceFolder}",
       "MIMode": "gdb",
       "externalConsole": false,
       "pipeTransport": {
         "pipeProgram": "${workspaceFolder}/gdb-pipe.sh",
         "pipeArgs": [],
-        "debuggerPath": "${workspaceFolder}/gdb-host.sh",
+        "debuggerPath": "${workspaceFolder}/gdb-vm.sh",
         "quoteArgs": false
       },
       "sourceFileMap": {
@@ -116,7 +116,7 @@
           "text": "set pagination off"
         },
         {
-          "text": "-break-insert -f shim_ctl::main"
+          "text": "-break-insert -f kata_vm::main"
         }
       ],
       "preLaunchTask": "Kata: Prepare VM debug"

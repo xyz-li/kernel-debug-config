@@ -79,6 +79,8 @@ python3 runtimes/qemu/tests/smoke_debug.py --existing
 python3 runtimes/qemu/tests/smoke_debug.py --existing --boot
 ```
 
+如果 Guest 无法访问 `deb.debian.org` 的 HTTPS 服务，可在调试测试命令末尾添加 `--https-url https://mirrors.tuna.tsinghua.edu.cn/debian/dists/trixie/InRelease`。该选项只改变 HTTPS 探测目标，APT 软件源保持不变。
+
 集成检查要求已安装 VSCode C/C++ 扩展、已绑定源码且本环境没有运行中的调试会话。它检查 QEMU main 源码映射、`argc`、单步、运行中添加 QMP 断点、调用栈和继续，随后验证 Debian HTTPS、调试退出时根盘正常关闭及写入数据重启保留。调试协议记录保存在 `output/runtime-dap-smoke.json`。
 
 2026-11-15 已在 macOS ARM64 / Apple container、1 GiB 外层容器中完成 QEMU 11.1.3 的真实构建和上述集成检查，Guest 为 Linux 6.1.102 / Debian 13、1 CPU / 256 MiB。命令行 GDB 的 main 暂停、quit 后关机也已验证；公共工具、源码绑定、目录布局与独立根盘导入检查均通过。

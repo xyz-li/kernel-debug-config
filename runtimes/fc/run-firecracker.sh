@@ -134,7 +134,11 @@ build_fc() {
     fi
     local channel target=aarch64-unknown-linux-musl
     channel=$(python3 -c 'import tomllib,sys; print(tomllib.load(open(sys.argv[1], "rb"))["toolchain"]["channel"])' "$FC_SOURCE/rust-toolchain.toml")
-    rustup toolchain install "$channel" --profile minimal --target "$target"
+    # Avoid a network sync on every F5 when the pinned toolchain is ready.
+    if [[ ! "$channel" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        ! rustup target list --toolchain "$channel" --installed 2>/dev/null | grep -Fx "$target" >/dev/null; then
+        rustup toolchain install "$channel" --profile minimal --target "$target"
+    fi
     export CARGO_PROFILE_DEV_DEBUG=2 CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_STRIP=none
     export CARGO_BUILD_JOBS=${JOBS:-4}
     if command -v musl-gcc >/dev/null; then

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -17,7 +18,10 @@ LOG = OUTPUT / 'console.log'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--existing', action='store_true')
 parser.add_argument('--boot', action='store_true', help='Verify the QEMU VM initialization breakpoint')
+parser.add_argument('--https-url', default='https://deb.debian.org/debian/', help='Guest HTTPS probe endpoint')
 args = parser.parse_args()
+if not args.https_url.startswith('https://'):
+    parser.error('--https-url must use HTTPS')
 
 
 def cli(command, timeout=120):
@@ -168,7 +172,7 @@ try:
         print('QEMU qemu_init_board boot breakpoint passed', flush=True)
     wait_guest()
     print('QEMU main source breakpoint, argc inspection and single-step passed', flush=True)
-    guest_command("curl -4 -fsSI --max-time 25 https://deb.debian.org/debian/ && printf 'persistent\\n' > /root/.qemu-runtime-smoke")
+    guest_command(f"curl -4 -fsSI --max-time 25 {shlex.quote(args.https_url)} && printf 'persistent\\n' > /root/.qemu-runtime-smoke")
     beginning = len(trace)
     result = request('setFunctionBreakpoints', dict(breakpoints=[dict(name='qmp_query_status')]))
     assert all(item['verified'] for item in result['body']['breakpoints']), result

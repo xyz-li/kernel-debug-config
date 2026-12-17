@@ -8,12 +8,12 @@ parser.add_argument('--adapter', type=Path, help='Path to OpenDebugAD7')
 parser.add_argument('--isolated', action='store_true', help='Apple container only: use existing artifacts in a disposable test container')
 args=parser.parse_args()
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from layout import KERNEL_ROOT, REPO_ROOT, canonical
-repo=REPO_ROOT
+from layout import KERNEL_ROOT, canonical
+from sources import select
 kind=canonical(args.environment)
 root=KERNEL_ROOT/kind
 local=json.loads((root/'output/config.local.json').read_text()) if (root/'output/config.local.json').exists() else {}
-source=Path(os.environ.get('KERNEL_SOURCE',local.get('source',str(repo/'linux-source')))).resolve()
+source,_,_=select(KERNEL_ROOT,local)
 if args.isolated and kind!='apple-container':parser.error('--isolated requires apple-container')
 launch=json.loads((root/'.vscode/launch.json').read_text())['configurations'][1 if args.existing or args.isolated else 0]
 config=copy.deepcopy(launch)
@@ -32,6 +32,7 @@ adapter=str(args.adapter) if args.adapter else (adapters[0] if adapters else Non
 if not adapter: raise SystemExit('Install the VSCode C/C++ extension, or provide --adapter /path/to/OpenDebugAD7')
 if not os.access(adapter,os.X_OK): raise SystemExit('The supplied OpenDebugAD7 must be executable')
 output=root/'output'
+output.mkdir(exist_ok=True)
 isolated=None
 console_command=[str(root/'dev.sh'),'console']
 def cleanup():
@@ -124,7 +125,10 @@ try:
     # A breakpoint added while the guest is idle needs a hidden internal pause.
     # It must auto-resume without a user-visible Interrupt exception.
     breakpoint_source=dict(path=str(source/'net/ipv4/tcp_ipv4.c'))
-    for lines in ([206],[],[206]):
+    tcp_lines=Path(breakpoint_source['path']).read_text().splitlines()
+    entry=next(i for i,line in enumerate(tcp_lines) if line.startswith('int tcp_v4_connect('))
+    check=next(i+1 for i in range(entry,entry+50) if 'if (addr_len <' in tcp_lines[i])
+    for lines in ([check],[],[check]):
         beginning=len(trace)
         request=send('setBreakpoints',dict(source=breakpoint_source,breakpoints=[dict(line=line) for line in lines]))
         response=until(lambda message:message.get('request_seq')==request)

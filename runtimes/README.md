@@ -91,7 +91,7 @@ Cloud Hypervisor 使用同一个 Ubuntu Host，默认只复用 FC 的基础 Ubun
 | Kata Rust shim entry | 编译 runtime-rs / shim-ctl → Linux GDB |
 | Kata Agent entry | 编译 Agent / agent-ctl → Linux GDB |
 | Kata Standalone Agent RPC | 编译 Agent → 创建 OCI bundle → Linux GDB |
-| Kata shim-ctl real VM | 编译 runtime → 创建 OCI bundle → 检查 VM 资产和设备 → Linux GDB |
+| Kata Firecracker VM lifecycle | 编译 runtime 和 Agent → 构建并检查 Guest 磁盘 → Linux GDB → 运行 BusyBox 容器并关机 |
 
 Attach 配置连接已经运行的进程，保留与该进程匹配的二进制；gVisor / runc / containerd Attach 会自动启动 Delve 通道。手工构建仍可运行各环境的 `dev.sh build`。
 
@@ -121,4 +121,4 @@ FC 现在提供 LiquidMetal、无 Agent 串口、无 Agent SSH 三种 Launch 配
 
 Cloud Hypervisor 已在同一 Ubuntu ARM64 Host 验证源码构建、VSCode C/C++ 调试适配器 main 断点与调用栈、串口/SSH Guest、网关/外网/DNS，以及 Guest GDB 握手和退出清理；内核源码断点仍需提供匹配的 `Image` / `vmlinux`。具体版本和步骤见 [CH 验证记录](ch/README.md#验证)。
 
-Firecracker 的 Ubuntu KVM、VSCode 入口断点、Guest 网络和 DNS 已验证。gVisor 已验证完整 release 构建、真实 sandbox、runsc 入口断点及 Sentry syscall 源码断点、参数读取和单步，详见 [gVisor 验证记录](gv/README.md)。Kata 的上游仓库由使用者 clone / bind 后再进行实际构建；配置和调试通道的验证情况见其 README。Guest 内核、Sentry 和 Kata VM 内 Agent 分属不同进程或机器，不能用 Host 进程的 main 断点代替相应内部代码的调试。
+Firecracker 的 Ubuntu KVM、VSCode 入口断点、Guest 网络和 DNS 已验证。gVisor 已验证完整 release 构建、真实 sandbox、runsc 入口断点及 Sentry syscall 源码断点、参数读取和单步，详见 [gVisor 验证记录](gv/README.md)。Kata 已验证 Firecracker 后端的 VM 启动、Guest 容器命令、runtime 源码断点和关机，详见 [Kata 指南](kata/README.md)。Guest 内核、Sentry 和 Kata VM 内 Agent 分属不同进程或机器，不能用 Host 进程的 main 断点代替相应内部代码的调试。

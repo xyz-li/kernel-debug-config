@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Boot Debian twice and verify networking, apt, persistent files and clean shutdown."""
+import argparse
 import json
 from pathlib import Path
 import re
@@ -75,16 +76,28 @@ def clean_stop():
         assert int.from_bytes(disk.read(2), 'little') & 1, 'Root filesystem did not shut down cleanly'
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--debian-version', help='Require a specific /etc/debian_version on a new disk')
+parser.add_argument('--https-url', default='https://deb.debian.org/debian/', help='Guest HTTPS probe endpoint')
+args = parser.parse_args()
+if not args.https_url.startswith('https://'):
+    parser.error('--https-url must use HTTPS')
 if status()['running']:
     raise SystemExit('Stop the Debian guest before this test; it must not interrupt an active user session.')
 token = uuid.uuid4().hex
 try:
     boot()
-    versions = guest('cat /etc/os-release; uname -r; cat /proc/mounts | grep " / "; free -m')
+    versions = guest('cat /etc/os-release; cat /etc/debian_version; uname -r; cat /proc/mounts | grep " / "; free -m')
     assert 'Debian GNU/Linux 13' in versions and ' ext4 ' in versions, versions
+    version = re.search(r'^13[.]\d+$', versions, re.M)
+    assert version and (not args.debian_version or version[0] == args.debian_version), versions
+    release = (OUTPUT / 'kernel.release').read_text().strip()
+    assert release in versions.splitlines(), versions
+    print(f'Guest Linux {release}, Debian {version[0]}', flush=True)
     memory = guest("awk '/MemTotal:|MemAvailable:/{print}' /proc/meminfo")
     print('Debian disk boot at 1 CPU / 256 MiB passed', flush=True)
-    network = guest("ip -4 addr show eth0; ip route; ping -c 1 -W 3 10.0.2.2; getent ahostsv4 deb.debian.org; curl -4 -fsSI --max-time 25 https://deb.debian.org/debian/", timeout=45)
+    network = guest("ip -4 addr show eth0; ip route; ping -c 1 -W 3 10.0.2.2; getent ahostsv4 deb.debian.org; "
+                    f"curl -4 -fsSI --max-time 25 {shlex.quote(args.https_url)}", timeout=45)
     assert 'inet 10.0.2.15/24' in network and '200' in network, network
     print('DHCP, gateway ping, DNS and external HTTPS passed', flush=True)
     print('Installing a small Debian package to verify apt and persistence', flush=True)
@@ -97,7 +110,7 @@ try:
     print('Root files, /etc configuration and installed package survived restart', flush=True)
     guest('fstrim / || true')
     clean_stop()
-    record = dict(distro='Debian 13', memory='256M', cpus=1, network=True, dns=True, https=True,
+    record = dict(distro='Debian ' + version[0], kernel=release, memory='256M', cpus=1, network=True, dns=True, https=True,
                   apt=True, files_persist=True, package_persists=True, clean_shutdown=True,
                   memory_observation=memory)
     (OUTPUT / 'persistence-smoke.json').write_text(json.dumps(record, indent=2) + '\n')

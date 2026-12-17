@@ -31,7 +31,10 @@ process = console = None
 try:
     test.prepare(config)
     source_lines = (source / 'net/ipv4/ping.c').read_text().splitlines()
-    ready_line = next(number for number, line in enumerate(source_lines, 1) if 'tos = get_rttos(&ipc, inet);' in line)
+    # Newer kernels compute the scope here and use ipc.tos directly.
+    assignments = {'scope = ip_sendmsg_scope(': 'scope', 'tos = get_rttos(': 'tos'}
+    ready_line, field = next((number, name) for number, line in enumerate(source_lines, 1)
+                             for pattern, name in assignments.items() if pattern in line)
     commands = test.output / 'locals.gdb'
     commands.write_text('''set pagination off
 set confirm off
@@ -49,7 +52,7 @@ def snapshot(stage):
             break
         frame=frame.older()
     values={}
-    for name in ['free','saddr','daddr','faddr','tos','err','rt']:
+    for name in ['free','saddr','daddr','faddr',''' + repr(field) + ''','err','rt']:
         try:
             value=gdb.parse_and_eval(name)
             values[name]={'value':str(value),'optimized_out':value.is_optimized_out}
@@ -95,7 +98,7 @@ quit
     profile = (artifacts or root / 'output') / 'debug-profile.json'
     selected = json.loads(profile.read_text())['sources'] if profile.exists() else []
     if 'net/ipv4/ping.c' in selected:
-        for name in ('free', 'saddr', 'daddr', 'faddr', 'tos', 'rt'):
+        for name in ('free', 'saddr', 'daddr', 'faddr', field, 'rt'):
             assert not snapshots['after_assignment'][name]['optimized_out'], (name, snapshots)
     print('ICMP breakpoint, assigned local variables and guest ping passed', flush=True)
 finally:

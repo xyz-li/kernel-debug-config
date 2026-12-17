@@ -20,15 +20,17 @@ kernel/
 
 ## 内核版本与源码
 
+未绑定源码时默认下载 [Linux 6.18.68 LTS](https://www.kernel.org/)，两种 Guest 均使用这个版本。Debian 根盘默认基于 [Debian 13.8](https://www.debian.org/releases/trixie/) 的 ARM64 镜像 `debian:13.8-slim`。两者按精确版本选择，后续补丁需要显式更新。
+
 ```bash
 # 使用当前已绑定的源码
 ./kernel/dev.sh build
 
 # 指定一个精确的 kernel.org 正式版本
-KERNEL_VERSION=6.1.102 ./kernel/dev.sh build
+KERNEL_VERSION=6.18.68 ./kernel/dev.sh build
 
 # 下载/选择源码并生成工作区；新版本会保存在独立目录
-./kernel/dev.sh source 6.6.162
+./kernel/dev.sh source 6.18.68
 ./kernel/dev.sh build
 
 # 调试自己修改过的工作树
@@ -41,17 +43,17 @@ KERNEL_VERSION=6.1.102 ./kernel/dev.sh build
 
 `KERNEL_SOURCE=/path/to/linux` 显式指定工作树；同时指定 `KERNEL_VERSION` 时，两者必须匹配。版本由源码 Makefile 检查。切换源码或版本后重新打开生成的 `output/debug.local.code-workspace`，让 VSCode 的源码映射同步；旧工作区固定的 KERNEL_SOURCE 不会被悄悄替换。
 
-当前本机修改过的 6.1.102 已迁移到 `kernel/output/sources/6.1.102/tree/linux-6.1.102/`，原有大小写敏感映像为 `kernel/output/sources/6.1.102/source.sparsebundle`，由 `kernel/output/source.local.json` 共用登记。迁移保留原工作树和映像，不重新解压或覆盖源码修改；这是有效源码数据，不属于可随意删除的编译缓存。旧的两个目录不再承担源码存储。
+两种环境共用 `kernel/output/source.local.json` 登记的源码。已经绑定其他版本时，在对应环境运行 `dev.sh source 6.18.68` 后重新构建。保留需要的旧源码和本地修改，切换版本不会覆盖它们。
 
 ### macOS 源码目录的大小写敏感配置
 
 大小写敏感是文件系统卷的属性，普通 APFS 目录没有独立的大小写敏感开关，也不能通过 `chmod` 设置。这里创建一个 **Case-sensitive APFS** 稀疏磁盘映像，再将它挂载到源码目录；宿主机原来的文件系统配置保持不变。
 
 ```text
-kernel/output/sources/6.1.102/
+kernel/output/sources/6.18.68/
 ├── source.sparsebundle       # 大小写敏感的 APFS 虚拟磁盘
 └── tree/                     # 虚拟磁盘挂载点
-    └── linux-6.1.102/        # 实际源码
+    └── linux-6.18.68/        # 实际源码
 ```
 
 `tree/` 外观看起来是普通目录，进入后访问的却是映像内的文件系统。`source.sparsebundle` 自身可以保存在大小写不敏感的宿主磁盘上，其内部文件名仍区分大小写。容器通过只读绑定挂载使用这份源码，继续保留这种语义；编译在容器的 Linux 缓存文件系统中进行。
@@ -64,17 +66,21 @@ hdiutil create -size 8g -type SPARSEBUNDLE \
 hdiutil attach "$source_image" -mountpoint "$source_mount" -nobrowse
 ```
 
-正常使用 `./kernel/dev.sh source <版本>` 或 `build` 即可，脚本负责准备、挂载和复用映像。当前迁移的 6.1.102 沿用原来约 4 GB 的映像；新建映像默认容量上限为 8 GiB，宿主磁盘空间按实际写入逐步占用，并非预先占满或分配相同大小的内存。
+正常使用 `./kernel/dev.sh source <版本>` 或 `build` 即可，脚本负责准备、挂载和复用映像。新建映像默认容量上限为 8 GiB，宿主磁盘空间按实际写入逐步占用，并非预先占满或分配相同大小的内存。
 
 在仓库根目录可检查当前卷：
 
 ```bash
-diskutil info "$PWD/kernel/output/sources/6.1.102/tree"
+diskutil info "$PWD/kernel/output/sources/6.18.68/tree"
 ```
 
 应看到 `File System Personality: Case-sensitive APFS`。当前源码的 `include/uapi/linux/netfilter/xt_MARK.h` 和 `xt_mark.h` 已验证为不同 inode 的两个文件；绑定工作区时也会检查它们是否被折叠成同一文件。源码应始终保存在大小写敏感卷内，复制到大小写不敏感的目录可能造成这类同名文件冲突。
 
 ## 精简配置、模块和调试选项
+
+Ubuntu 编译镜像默认访问官方 Ports 源。下载较慢时可设置 `export UBUNTU_PORTS_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports`。切换镜像源会改变构建镜像标签，请在构建、启动和调试时使用一致的环境变量。
+
+Alpine 默认使用官方 CDN。下载缓慢时，可在当前终端执行 `export ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine`，再执行构建与启动命令。镜像仅替换仓库前缀，保留基础镜像的发行分支和 APK 签名校验。Debian 可单独设置 `export DEBIAN_MIRROR=http://mirrors.tuna.tsinghua.edu.cn`，该地址应同时提供 `debian` 和 `debian-security`，APT 仍按发行版密钥验证签名。
 
 默认基于 `tinyconfig`，保留 GDB/DWARF、符号表、帧指针、串口、proc/sysfs、IPv4/IPv6、virtio 网卡、网络命名空间、模块加载和 RTC。默认 Guest 1 CPU / 256 MiB，外层构建容器 2 CPU / 1 GiB。扩大配置后可提高 `BUILDER_MEMORY` 或降低 `JOBS`。
 
@@ -96,7 +102,7 @@ KERNEL_CONFIG_FRAGMENTS="/absolute/path/extra.config" ./kernel/dev.sh build
 
 ```json
 {
-  "kernel_version": "6.1.102",
+  "kernel_version": "6.18.68",
   "modules": ["DUMMY", "TUN"],
   "features": [],
   "config_fragments": [],

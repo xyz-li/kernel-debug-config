@@ -22,10 +22,15 @@ class AppleEnvironment(Environment):
         self.builder_cpus = os.environ.get('BUILDER_CPUS', str(self.local.get('builder_cpus', 2)))
         self.builder_memory = os.environ.get('BUILDER_MEMORY', str(self.local.get('builder_memory', '1G')))
         images = Path(__file__).resolve().parent / 'images'
-        toolchain = hashlib.sha256((file_hash(images / 'Dockerfile.builder') + file_hash(images / 'ubuntu.sources')).encode()).hexdigest()[:12]
+        self.ubuntu_mirror = os.environ.get('UBUNTU_PORTS_MIRROR', '').rstrip('/')
+        toolchain = hashlib.sha256((file_hash(images / 'Dockerfile.builder') +
+                                    file_hash(images / 'ubuntu.sources') + self.ubuntu_mirror).encode()).hexdigest()[:12]
         flavor = 'debian' if kind == 'debian-container' else 'alpine'
-        base = os.environ.get('BASE_IMAGE', 'debian:trixie-slim' if flavor == 'debian' else 'alpine:3.22')
-        rootfs = hashlib.sha256((file_hash(images / ('Dockerfile.' + flavor)) + base).encode()).hexdigest()[:12]
+        base = os.environ.get('BASE_IMAGE', 'debian:13.8-slim' if flavor == 'debian' else 'alpine:3.22')
+        self.environment['BASE_IMAGE'] = base
+        self.mirror_arg = flavor.upper() + '_MIRROR'
+        self.rootfs_mirror = os.environ.get(self.mirror_arg, '').rstrip('/')
+        rootfs = hashlib.sha256((file_hash(images / ('Dockerfile.' + flavor)) + base + self.rootfs_mirror).encode()).hexdigest()[:12]
         self.environment.update(KERNEL_BUILDER_IMAGE='kernel-debug-toolchain-' + toolchain + ':local',
                                 ROOTFS_BUILDER_IMAGE='kernel-debug-rootfs-' + flavor + '-' + rootfs + ':local')
         if 'KERNEL_BASE_CONFIG' not in os.environ and 'kernel_base_config' not in self.local:
@@ -85,14 +90,16 @@ class AppleEnvironment(Environment):
         for service, dockerfile, key in [(self.service, 'Dockerfile.builder', 'KERNEL_BUILDER_IMAGE'),
                                          ('initramfs-builder', 'Dockerfile.' + flavor, 'ROOTFS_BUILDER_IMAGE')]:
             image = self.environment[key]
-            digest = hashlib.sha256((file_hash(context / dockerfile) +
-                                     file_hash(context / 'ubuntu.sources') +
-                                     self.environment.get('BASE_IMAGE', 'alpine:3.22')).encode()).hexdigest()
+            digest = hashlib.sha256(image.encode()).hexdigest()
             if force or image not in available or previous.get(service) != digest:
                 command = ['build', '--platform', 'linux/arm64', '--progress', 'plain', '--tag', image,
                            '--file', str(context / dockerfile)]
+                if service == self.service and self.ubuntu_mirror:
+                    command += ['--build-arg', 'UBUNTU_PORTS_MIRROR=' + self.ubuntu_mirror]
                 if service == 'initramfs-builder':
-                    command += ['--build-arg', 'BASE_IMAGE=' + self.environment.get('BASE_IMAGE', 'alpine:3.22')]
+                    command += ['--build-arg', 'BASE_IMAGE=' + self.environment['BASE_IMAGE']]
+                    if self.rootfs_mirror:
+                        command += ['--build-arg', self.mirror_arg + '=' + self.rootfs_mirror]
                 self.cli([*command, str(context)])
             fingerprints[service] = digest
         write_json(previous_path, fingerprints)

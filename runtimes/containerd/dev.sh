@@ -11,6 +11,10 @@ need_binaries() {
     done
 }
 
+need_rootfs() {
+    [[ -x "$WORKDIR/rootfs/bin/busybox" ]] || die 'Run dev.sh prepare first.'
+}
+
 build() {
     need_source
     [[ -f "$SOURCE_DIR/cmd/containerd/main.go" ]] || die 'Expected a containerd checkout.'
@@ -71,9 +75,15 @@ if [[ ${1:-} == _linux ]]; then
         ctr)
             need_binaries
             ctr "$@" ;;
+        create)
+            need_binaries
+            need_rootfs
+            if (( $# == 0 )); then set -- /bin/sleep 300; fi
+            ctr containers create --rootfs --runtime io.containerd.runc.v2 --runc-binary "$CONTAINERD_RUNC_BINARY" \
+                "$WORKDIR/rootfs" "$CONTAINERD_ID" "$@" ;;
         example)
             need_binaries
-            [[ -x "$WORKDIR/rootfs/bin/busybox" ]] || die 'Run dev.sh prepare first.'
+            need_rootfs
             if (( $# == 0 )); then set -- /bin/sh -c 'echo containerd-ready; exec sleep 300'; fi
             ctr run --rm --rootfs --runtime io.containerd.runc.v2 --runc-binary "$CONTAINERD_RUNC_BINARY" \
                 "$WORKDIR/rootfs" "$CONTAINERD_ID" "$@" ;;
@@ -100,7 +110,7 @@ fi
 
 case ${1:-help} in
     bind) python3 "$DEBUG_COMMON/bind.py" containerd "${2:?Usage: dev.sh bind /path/to/containerd}" ;;
-    setup|doctor|build|prepare|run|ctr|example|cleanup|ps|stop) remote "$@" ;;
+    setup|doctor|build|prepare|run|ctr|create|example|cleanup|ps|stop) remote "$@" ;;
     dap)
         export MACHINE DEBUG_PORT
         if [[ $(uname -s) == Darwin ]]; then exec python3 "$DEBUG_COMMON/dap_bridge.py"; fi
@@ -116,6 +126,7 @@ Usage: ./dev.sh COMMAND
   run [ARGS...]  Run this environment's containerd in the foreground
   dap            Start Linux Delve DAP and macOS forwarding (also started by F5)
   ctr ARGS...    Use this daemon's socket and dedicated namespace
+  create [CMD...]  Create example container metadata; start it with ctr tasks start
   example [CMD...]  Run a real rootfs container without pulling an image
   cleanup        Force-delete the example task and container in this namespace
   ps             List this daemon, its shims and tasks (Linux PIDs)

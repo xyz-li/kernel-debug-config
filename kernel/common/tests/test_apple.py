@@ -24,6 +24,46 @@ class AppleTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_mirrors_change_only_the_selected_rootfs_image(self):
+        root = Path(self.temporary.name)
+        (root / 'debian-container').mkdir()
+        for kind, key, other in [('apple-container', 'ALPINE_MIRROR', 'DEBIAN_MIRROR'),
+                                 ('debian-container', 'DEBIAN_MIRROR', 'ALPINE_MIRROR')]:
+            with self.subTest(kind=kind), patch.object(dev, 'KERNEL_ROOT', root), patch.dict(
+                    os.environ, ALPINE_MIRROR='', DEBIAN_MIRROR=''):
+                default = apple.AppleEnvironment(kind).environment
+                os.environ[other] = 'https://other.invalid'
+                self.assertEqual(default['ROOTFS_BUILDER_IMAGE'],
+                                 apple.AppleEnvironment(kind).environment['ROOTFS_BUILDER_IMAGE'])
+                os.environ[key] = 'https://example.invalid/mirror/'
+                mirror = apple.AppleEnvironment(kind)
+                self.assertEqual(mirror.rootfs_mirror, 'https://example.invalid/mirror')
+                self.assertNotEqual(default['ROOTFS_BUILDER_IMAGE'], mirror.environment['ROOTFS_BUILDER_IMAGE'])
+                self.assertEqual(default['KERNEL_BUILDER_IMAGE'], mirror.environment['KERNEL_BUILDER_IMAGE'])
+
+    def test_debian_build_uses_the_pinned_base_and_independent_ubuntu_mirror(self):
+        root = Path(self.temporary.name)
+        (root / 'debian-container').mkdir()
+        with patch.object(dev, 'KERNEL_ROOT', root), patch.dict(os.environ, {}, clear=True):
+            default = apple.AppleEnvironment('debian-container')
+            self.assertEqual(default.environment['BASE_IMAGE'], 'debian:13.8-slim')
+            dockerfile = Path(apple.__file__).parent / 'images/Dockerfile.debian'
+            self.assertIn('ARG BASE_IMAGE=' + default.environment['BASE_IMAGE'], dockerfile.read_text().splitlines())
+            os.environ['UBUNTU_PORTS_MIRROR'] = 'https://mirror.invalid/ubuntu-ports/'
+            env = apple.AppleEnvironment('debian-container')
+            self.assertNotEqual(env.environment['KERNEL_BUILDER_IMAGE'], default.environment['KERNEL_BUILDER_IMAGE'])
+            self.assertEqual(env.environment['ROOTFS_BUILDER_IMAGE'], default.environment['ROOTFS_BUILDER_IMAGE'])
+            with patch.object(env, 'validate_source'), patch.object(env, 'cli') as cli:
+                cli.return_value.stdout = '[]'
+                env.images()
+                commands = [c.args[0] for c in cli.call_args_list if c.args[0][0] == 'build']
+                self.assertIn('UBUNTU_PORTS_MIRROR=https://mirror.invalid/ubuntu-ports', commands[0])
+                self.assertIn('BASE_IMAGE=debian:13.8-slim', commands[1])
+            os.environ['BASE_IMAGE'] = 'debian:custom'
+            custom = apple.AppleEnvironment('debian-container')
+            self.assertEqual(custom.environment['BASE_IMAGE'], 'debian:custom')
+            self.assertNotEqual(custom.environment['ROOTFS_BUILDER_IMAGE'], env.environment['ROOTFS_BUILDER_IMAGE'])
+
     def test_shared_cli_selects_the_apple_backend(self):
         with patch('apple.AppleEnvironment', return_value=self.environment) as backend:
             self.assertIs(dev.make_environment('apple-container'), self.environment)

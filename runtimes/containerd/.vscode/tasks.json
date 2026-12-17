@@ -34,7 +34,32 @@
       "problemMatcher": []
     },
     {"label": "containerd: List PIDs and tasks", "type": "shell", "command": "./dev.sh ps", "problemMatcher": []},
+    {"label": "containerd: List container metadata", "type": "shell", "command": "./dev.sh ctr containers list", "problemMatcher": []},
+    {"label": "containerd: List tasks", "type": "shell", "command": "./dev.sh ctr tasks list", "problemMatcher": []},
+    {
+      "label": "containerd: List processes in container",
+      "type": "process",
+      "command": "./dev.sh",
+      "args": ["ctr", "tasks", "ps", "${input:containerdContainerId}"],
+      "problemMatcher": []
+    },
+    {"label": "containerd: Create example metadata", "type": "shell", "command": "./dev.sh create", "problemMatcher": []},
+    {
+      "label": "containerd: Start existing container task",
+      "type": "process",
+      "command": "./dev.sh",
+      "args": ["ctr", "tasks", "start", "--detach", "${input:containerdContainerId}"],
+      "problemMatcher": []
+    },
     {"label": "containerd: Run BusyBox example", "type": "shell", "command": "./dev.sh example", "problemMatcher": []},
     {"label": "containerd: Cleanup example", "type": "shell", "command": "./dev.sh cleanup", "problemMatcher": []}
+  ],
+  "inputs": [
+    {
+      "id": "containerdContainerId",
+      "type": "promptString",
+      "description": "Container ID in this debug daemon's namespace",
+      "default": "debug-sandbox"
+    }
   ]
 }

@@ -18,7 +18,6 @@ class DebianEnvironment(AppleEnvironment):
                 self.environment[key] = value
         if 'BUILDER_MEMORY' not in os.environ and 'builder_memory' not in self.local:
             self.builder_memory = '1G'
-        self.environment['BASE_IMAGE'] = os.environ.get('BASE_IMAGE', 'debian:trixie-slim')
 
     def exec_interactive(self, arguments):
         if arguments and arguments[0] == 'gdb-multiarch':

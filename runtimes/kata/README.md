@@ -14,7 +14,7 @@
 
 修改源码后保存文件、停止当前会话，再按 F5 即可增量构建和调试。首次需先完成 `setup`；手工构建可执行 `dev.sh build all`，也可分别 `build runtime` / `build agent`。Attach 配置连接运行中进程，使用对应的现有二进制和符号。
 
-`build` 读取上游 `rust-toolchain.toml`，编译用户绑定的源码，输出在 `runtimes/kata/bin/`，不替换系统安装的 Kata 二进制。该配置针对 Linux Host 的源码调试；生成的 GNU Agent 不能直接当作无 glibc 的 Guest 静态 Agent 镜像使用。Guest 打包需按 [上游 Agent 指南](https://github.com/kata-containers/kata-containers/blob/main/src/agent/README.md)单独构建 musl 产物。
+`build` 读取上游 `rust-toolchain.toml`，编译用户绑定的源码，输出在 `runtimes/kata/bin/`，不替换系统安装的 Kata 二进制。需要指定已安装的工具链时，在本地 `.env` 设置 `KATA_RUST_VERSION=1.99.1`。VM 使用同一份 GNU Agent，制盘时一并打包动态加载器及依赖库。
 
 配置的构建产物是 Rust runtime。旧的 Go runtime 位于上游 `src/runtime/`，不能把它的 Go 符号交给这里的 Rust GDB 启动配置。
 
@@ -30,23 +30,25 @@ Kata Agent 可在开发 Linux VM 中以普通进程运行，使用独立的 Unix
 
 ## 调试完整 VM 生命周期
 
-runtime shim 的 `--help` 只验证入口，不会启动 VM。完整流程使用 upstream 推荐的 [shim-ctl](https://github.com/kata-containers/kata-containers/blob/main/src/runtime-rs/crates/shim-ctl/README.md)，绕过 containerd 的外围协议，进入真实 runtime / hypervisor / Agent 逻辑。
+在 ARM64 Ubuntu Host 上准备可写的 cgroup v2、`/dev/kvm` 和 [Firecracker 环境](../fc/README.md)。默认复用本仓库的 `runtimes/fc/bin/firecracker-debug` 与 Linux 上的 `/var/tmp/fc-debug-config/guest-Image`。也可以在 Kata 的 `.env` 设置 `KATA_FC_BIN`、`KATA_KERNEL`，均为 Linux 端绝对路径。内核需要内置 virtio-mmio、virtio-blk、virtio-vsock 和 ext4。该路径通过 hybrid vsock 通信，无需 `/dev/vhost-vsock`、virtiofsd 或 containerd。
 
-准备与 checkout 兼容的 Kata 发行资产：所选 VMM、Guest kernel、initrd 或 image，以及所选共享文件系统需要的 virtiofsd。把完整、已经渲染的 upstream `configuration.toml` 的 `path`、`kernel`、`initrd` / `image`、`virtio_fs_daemon` 指向这些真实文件。在 `runtimes/kata/.env` 设置：
+在仓库根目录执行以下命令。已完成绑定和依赖安装时直接从 `build all` 开始。需要复现验证版本时，使用 Kata 提交 `0ae0cfe63794f8f07fe8803c32a2cc69811e42a4` 与 Rust 1.99.1。首次构建需要 Linux Host 能下载 Cargo.lock 中的依赖。
 
 ```bash
-KATA_CONFIG=/path/to/complete/rendered-configuration.toml
-KATA_BUNDLE=/var/tmp/kata-debug/bundle
+./runtimes/kata/dev.sh bind /path/to/kata-containers
+./runtimes/kata/dev.sh setup
+./runtimes/kata/dev.sh build all
+./runtimes/kata/dev.sh guest
+./runtimes/kata/dev.sh vm-check guest
+./runtimes/kata/dev.sh vm
 ```
 
-选择 `Kata: shim-ctl real VM` 后 F5，启动前任务依次编译 runtime / shim-ctl、创建 OCI bundle、检查 VM 资产和设备，通过后才启动 GDB。在 runtime-rs 的 resource、hypervisor、agent 客户端代码中设置断点。也可手工执行 `dev.sh build runtime`、`dev.sh bundle`、`dev.sh vm-check`，再通过 `dev.sh vm` 启动。`KATA_CONFIG` 缺失时脚本会报错，不会伪造 Guest 资产。更改 `KATA_BUNDLE` 后，同步调整 VSCode 的 `cwd`。
+`guest` 使用上游 Makefile 渲染 Firecracker 配置，在 `$WORKDIR/guest` 下生成 128 MiB 的只读 Agent 系统盘和 32 MiB 的 BusyBox 容器盘。每次启动都从容器盘创建新的可写副本。配置仅在私有挂载命名空间中映射到 Kata 认可的默认路径。调试进程以 root 运行，使用专用开发机和可信源码。一次只启动一个会话。
 
-已检查的 Host 有 `/dev/kvm`，但没有 `/dev/vhost-vsock`。QEMU 的 Kata VM 路径需要启用 `CONFIG_VHOST_VSOCK` 并提供该设备；也可以选择 Kata 的 Firecracker 或 Cloud Hypervisor hybrid-vsock 后端，它们通过 Unix Socket 通信。后端差异见 [upstream Agent 控制工具说明](https://github.com/kata-containers/kata-containers/blob/main/src/tools/agent-ctl/README.md#cloud-hypervisor-and-firecracker)。修改 Host 内核需要重启 machine，不会由配置脚本自动执行。
+在 VS Code 选择 **Kata: Firecracker VM lifecycle**，F5 会自动执行构建、制盘和检查，随后停在 `kata_vm::main`。可在 `kata-source/src/runtime-rs/crates/hypervisor/src/firecracker/inner_hypervisor.rs` 的 `start_vm` 设置断点，然后继续执行。Host GDB 调试到 runtime 和 Agent 客户端，Guest 内的 Agent 以 PID 1 运行。要单步 Agent 的 RPC 实现，使用上面的独立 Agent 入口。
 
-Host GDB 无法直接单步 VM 内部的 Agent；VM 内 Agent 需要带符号的 Guest Agent + Guest gdbserver / 连接通道，或 Guest 内核调试。这里提供的 Agent RPC 模式用于在 Host 的专用开发 VM 里直接调 Agent 代码。
+默认入口 [kata_vm.rs](tools/kata_vm.rs) 使用与上游 [shim-ctl](https://github.com/kata-containers/kata-containers/blob/0ae0cfe63794f8f07fe8803c32a2cc69811e42a4/src/runtime-rs/crates/shim-ctl/src/main.rs) 相同的 `RuntimeHandlerManager`。上游工具只发出 CreateContainer 且忽略错误。这里挂载容器块设备，创建并启动进程，等待退出、删除容器并关闭 VM。成功时能看到 `kata-guest-ready`、`Linux debug-sandbox`、与 Host 不同的 boot ID 和 `Kata VM shutdown complete`。Guest 标准输出和错误保存在 `$WORKDIR/guest/bundle/guest.stdout` 和 `guest.stderr`。
 
-源码目录由 `bind` 保存到 Git 忽略的 `.env`；VSCode 的 `sourceFileMap` 从 `/src/kata-containers` 映射到 `kata-source`，所以不用在公开配置里写本机绝对路径。GNU 构建不会复用 macOS 的 Cargo target。
+完成制盘后可在 macOS 运行 `python3 runtimes/kata/tests/smoke_debug.py`。该测试使用 VS Code C/C++ 扩展的 OpenDebugAD7，检查源码断点、单步、Guest 输出和正常结束。调试记录保存在忽略的 `output/` 目录。已在 Ubuntu ARM64、Guest Linux 6.1.102 和 Kata 4.4.0 上验证。
 
-实际 Kata 二进制和 VM 生命周期需要 clone / bind 对应源码以及准备发行资产后才能验证；入口、RPC 和完整 VM 是三种不同验证层次。
-
-已验证 macOS → Linux GDB MI 管道，并确认 GDB 可以在隔离的 mount / UTS / IPC / PID namespace 中启动。配置绑定、带空格和引号的源码路径、参数保留和 VSCode JSON 检查均已通过；Kata 本体待 clone / bind 后构建验证。
+如需单独研究上游原版 `shim-ctl`，设置 `KATA_CONFIG` 指向 Kata 已安装的配置路径，并用 `dev.sh bundle` 准备 `KATA_BUNDLE`。此时 `dev.sh vm-check` 和 `dev.sh vm` 使用自定义配置。恢复默认完整流程前取消设置 `KATA_CONFIG`。VS Code 的完整 VM 入口始终使用生成的专用资产。

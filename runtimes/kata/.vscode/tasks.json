@@ -54,9 +54,18 @@
       "problemMatcher": []
     },
     {
+      "label": "Kata: Create Guest disks",
+      "type": "shell",
+      "command": "./dev.sh guest",
+      "problemMatcher": [],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      }
+    },
+    {
       "label": "Kata: Prepare VM debug",
       "dependsOrder": "sequence",
-      "dependsOn": ["Kata: Build runtime", "Kata: Create OCI bundle", "Kata: Validate VM assets"],
+      "dependsOn": ["Kata: Build all", "Kata: Create Guest disks", "Kata: Validate VM assets"],
       "problemMatcher": []
     },
     {
@@ -71,7 +80,7 @@
     {
       "label": "Kata: Validate VM assets",
       "type": "shell",
-      "command": "./dev.sh vm-check",
+      "command": "./dev.sh vm-check guest",
       "problemMatcher": [],
       "options": {
         "cwd": "${workspaceFolder}"

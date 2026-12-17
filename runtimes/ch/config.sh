@@ -17,7 +17,7 @@ KERNEL=${KERNEL:-$WORKDIR/guest-Image}
 # Only the immutable base filesystem is shared with FC; the kernel is CH-specific.
 BASE_ROOTFS=${BASE_ROOTFS:-/var/tmp/fc-debug-config/rootfs.ext4}
 KERNEL_URL=${KERNEL_URL:-https://github.com/cloud-hypervisor/linux/releases/download/ch-release-v7.2.8-20261009/Image-arm64}
-KERNEL_SHA256=${KERNEL_SHA256:-8f8f3d5a983809f87a4e1e9a13053a3361fda47ef04e09c771a41c5e037cb6c2}
+KERNEL_SHA256=${KERNEL_SHA256:-04ecc5b92bb62049053cf5815078bb00eaf9b79dc6593c225caf91051681f75c}
 PREPARED_ROOTFS=$WORKDIR/rootfs-$GUEST_MODE.ext4
 RUN_ROOTFS=$WORKDIR/rootfs-run.ext4
 API_SOCKET=$WORKDIR/api.socket

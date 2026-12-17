@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class BindingTests(unittest.TestCase):
-    def test_containerd_uses_checkout_go_version_and_respects_an_override(self):
+    def test_containerd_uses_latest_go_and_respects_an_override(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             common = root / 'runtimes/common'
@@ -28,7 +28,7 @@ class BindingTests(unittest.TestCase):
             command = ['bash', '-c', 'source "$1"; printf "%s\\n" "$GO_VERSION" "$DEBUG_PORT"',
                        'containerd-defaults', str(common / 'config.sh')]
             result = subprocess.run(command, env=environment, check=True, text=True, capture_output=True)
-            self.assertEqual(result.stdout.splitlines(), ['1.27.0', '38699'])
+            self.assertEqual(result.stdout.splitlines(), ['latest', '38699'])
             result = subprocess.run(command, env=dict(environment, GO_VERSION='1.27.3'),
                                     check=True, text=True, capture_output=True)
             self.assertEqual(result.stdout.splitlines(), ['1.27.3', '38699'])
@@ -223,8 +223,8 @@ print(Path(__file__).resolve().parents[1])
                     self.assertIsNone(re.search(ready, 'DAP bridge listening at 127.0.0.1:38699'))
                 if config['name'] == 'Kata: Standalone Agent RPC':
                     self.assertEqual(chain, ['./dev.sh build agent', './dev.sh bundle'])
-                if config['name'] == 'Kata: shim-ctl real VM':
-                    self.assertEqual(chain, ['./dev.sh build runtime', './dev.sh bundle', './dev.sh vm-check'])
+                if config['name'] == 'Kata: Firecracker VM lifecycle':
+                    self.assertEqual(chain, ['./dev.sh build all', './dev.sh guest', './dev.sh vm-check guest'])
 
     def test_public_workspaces_resolve_configuration_and_named_source_folders(self):
         for kind, filename, checkout in [('fc', 'firecracker', 'firecracker'),

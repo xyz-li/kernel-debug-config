@@ -22,6 +22,7 @@ class ConfigurationTests(unittest.TestCase):
             text = configuration.fragment(env)
             self.assertIn('CONFIG_NF_TABLES=m', text)
             self.assertIn('CONFIG_IP_NF_IPTABLES=m', text)
+            self.assertIn('CONFIG_NETFILTER_XTABLES_LEGACY=y', text)
             self.assertIn('CONFIG_VIRTIO_NET=y', text)
             self.assertNotIn('CONFIG_PROVE_LOCKING=y', text)
             self.assertNotIn('CONFIG_FUNCTION_TRACER=y', text)

@@ -14,11 +14,7 @@ DEBUG_SOURCE_NAME=$DEBUG_KIND
 SOURCE_DIR=${SOURCE_DIR:-$DEBUG_SOURCE_ROOT/$DEBUG_SOURCE_NAME}
 WORKDIR=${WORKDIR:-/var/tmp/$DEBUG_KIND-debug}
 TOOLS_DIR=${TOOLS_DIR:-/var/tmp/sandbox-debug-tools}
-# containerd main can require a newer toolchain than the other environments.
-if [[ "$DEBUG_KIND" == containerd && -z ${GO_VERSION:-} && -f "$SOURCE_DIR/go.mod" ]]; then
-    GO_VERSION=$(awk '$1 == "go" {print $2; exit}' "$SOURCE_DIR/go.mod")
-fi
-GO_VERSION=${GO_VERSION:-1.26.2}
+GO_VERSION=${GO_VERSION:-latest}
 DLV_VERSION=${DLV_VERSION:-latest}
 BAZELISK_VERSION=${BAZELISK_VERSION:-latest}
 case "$DEBUG_KIND" in
@@ -90,7 +86,7 @@ setup_packages() {
         packages=(ca-certificates curl python3 build-essential git pkg-config \
             busybox-static socat procps util-linux file runc)
     fi
-    if [[ "$DEBUG_KIND" == kata ]]; then packages+=(qemu-system-arm qemu-utils libelf-dev libudev-dev libdevmapper-dev libcap-dev libpci-dev); fi
+    if [[ "$DEBUG_KIND" == kata ]]; then packages+=(e2fsprogs util-linux binutils qemu-system-arm qemu-utils libelf-dev libudev-dev libdevmapper-dev libcap-dev libpci-dev); fi
     local missing=() package
     for package in "${packages[@]}"; do
         [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true) == installed ]] || missing+=("$package")

@@ -14,7 +14,11 @@ HOST_IMAGE=${caller_image:-${HOST_IMAGE:-fc-debug-host:ubuntu24.04}}
 HOST_KERNEL=${caller_kernel:-${HOST_KERNEL:-$source_root/containerization/kernel/vmlinux-arm64}}
 
 build() {
-    container build --platform linux/arm64 --progress plain --tag "$HOST_IMAGE" \
+    local options=()
+    if [[ -n ${UBUNTU_PORTS_MIRROR:-} ]]; then
+        options+=(--build-arg "UBUNTU_PORTS_MIRROR=${UBUNTU_PORTS_MIRROR%/}")
+    fi
+    container build ${options[@]+"${options[@]}"} --platform linux/arm64 --progress plain --tag "$HOST_IMAGE" \
         --file "$HOST_DIR/Dockerfile" "$HOST_DIR"
 }
 

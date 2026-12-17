@@ -1,7 +1,10 @@
 ARG BASE_IMAGE=alpine:3.22
 FROM ${BASE_IMAGE}
+ARG ALPINE_MIRROR
 # Runtime tools only. Python is removed from the packed rootfs after packaging.
-RUN apk add --no-cache busybox iproute2 iputils curl ca-certificates \
+RUN if [ -n "$ALPINE_MIRROR" ]; then \
+        sed -i "s|https://dl-cdn.alpinelinux.org/alpine/|${ALPINE_MIRROR%/}/|g" /etc/apk/repositories; \
+    fi && apk add --no-cache busybox iproute2 iputils curl ca-certificates \
     iptables iptables-legacy ip6tables nftables kmod strace tcpdump procps \
     util-linux cpio gzip findutils python3
 WORKDIR /work

@@ -23,6 +23,6 @@
 
 或使用 `KERNEL_DEBUG_SOURCES="net/ipv4/ping.c"`。修改后先结束调试，再构建，不能仅重启旧构建。配置只修改容器中的源码镜像，不修改绑定源码。
 
-以 Linux 6.1.102 的 `ping_v4_sendmsg` 为例：入口仍有未赋值变量。在 `tos = get_rttos(&ipc, inet)` 处断下并按 F10，再选中对应调用栈帧，地址、tos 等才有有效值。已经用完的 `err` 仍可能被优化掉。`-Og` 不保证所有变量始终可见，全局 `-O0` 在当前 ARM64 内核会遇到静态分支汇编约束错误。
+以 Linux 6.18.68 的 `ping_v4_sendmsg` 为例：入口仍有未赋值变量。在 `scope = ip_sendmsg_scope(inet, &ipc, msg)` 处断下并按 F10，再选中对应调用栈帧，地址、scope 等才有有效值。已经用完的 `err` 仍可能被优化掉。`-Og` 不保证所有变量始终可见，全局 `-O0` 在当前 ARM64 内核会遇到静态分支汇编约束错误。
 
 模板、工具链镜像与网络配置均由 `kernel/common` 维护。正在运行的旧 Guest 继续使用已加载内核和 initramfs；下一次完整构建才应用新的精简配置。

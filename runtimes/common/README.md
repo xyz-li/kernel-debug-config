@@ -17,6 +17,8 @@
 
 共享配置放在 `runtimes/common/.env`，可参考 `.env.example`；各运行时先读取共享设置，再读取自己的 `.env`。Firecracker 和 Cloud Hypervisor 的运行目录、网络、密钥与磁盘仍由各自的 `config.sh` 决定。QEMU 使用独立普通容器，不读取 `MACHINE` 来启动 machine；具体入口见 [QEMU 指南](../qemu/README.md)。
 
+runc、containerd 和 gVisor 的 `setup` 默认使用 `GO_VERSION=latest`，从 Go 官方列表选择最新稳定版，下载并校验 Linux 二进制。再次执行 `setup` 会检查更新，日常构建复用已安装的版本。可在 `.env` 中指定 `GO_VERSION=1.27.5` 等精确版本。gVisor 的 Bazel 构建仍遵循上游单独指定的 SDK 版本。
+
 Kata 的 OCI bundle 和 VM 资产检查属于 `runtimes/kata/tools/`，不再放在公共目录。
 
 ## GDB 主通道与辅助控制命令

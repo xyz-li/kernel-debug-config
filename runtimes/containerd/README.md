@@ -58,6 +58,50 @@ Launch 使用 `stopOnEntry`。先在源码设置断点，再按 F5 继续；F10 
 
 源码版本之间函数名可能变化，以绑定 checkout 为准。daemon 暂停时，`ctr` 请求会等待；继续执行并完成 RPC 后，终端命令才返回。
 
+## ctr 查询和创建命令的 daemon 断点入口
+
+先使用 **Launch daemon**，或 Attach 到 `./dev.sh ps` 输出的 **daemon PID**。在 `containerd-source` 中找到下表的方法，在函数体第一条可执行语句上按 F9，再继续运行。`cmd/ctr/` 中的断点属于客户端；下表的 `plugins/services/` 代码均运行在 daemon 中。
+
+当前 checkout 的命令是 `ctr tasks ps <容器 ID>`。列出所有任务使用 `ctr tasks list`，列出容器元数据使用 `ctr containers list`；本仓库的 `./dev.sh ps` 还会显示 daemon/shim PID，随后调用 `ctr tasks list`。
+
+以下路径相对 containerd 源码根目录；行号是 `9f3f084b43b2` 中实测可停靠的函数体语句，更新源码后以函数名为准。移动或重新绑定源码后重新 `build`，让二进制的 DWARF 路径与当前工作区一致。
+
+| 触发命令（在 `containerd-debug` 终端执行） | daemon 的 gRPC 入口断点 | 下一层业务实现断点 |
+| --- | --- | --- |
+| `./dev.sh ctr tasks list` 或 `./dev.sh ps` | `plugins/services/tasks/service.go:83`，`(*service).List` | `plugins/services/tasks/local.go:427`，`(*local).List` |
+| `./dev.sh ctr tasks ps debug-sandbox` | `plugins/services/tasks/service.go:99`，`(*service).ListPids` | `plugins/services/tasks/local.go:491`，`(*local).ListPids`；查看 `r.ContainerID` |
+| `./dev.sh ctr containers list` | `plugins/services/containers/service.go:70`，`(*service).ListStream` | `plugins/services/containers/local.go:109`，`(*local).ListStream` |
+| `./dev.sh create`（封装 `ctr containers create --rootfs`） | `plugins/services/containers/service.go:94`，`(*service).Create` | `plugins/services/containers/local.go:123`，`(*local).Create`；查看 `req.Container.ID`、`req.Container.Spec` |
+| `./dev.sh ctr tasks start --detach debug-sandbox`：创建进程阶段 | `plugins/services/tasks/service.go:63`，`(*service).Create` | `plugins/services/tasks/local.go:172`，`(*local).Create`；查看 `r.ContainerID` |
+| 同一条 `tasks start`：启动进程阶段 | `plugins/services/tasks/service.go:67`，`(*service).Start` | `plugins/services/tasks/local.go:296`，`(*local).Start` |
+
+gRPC 层将请求转交 `s.local`，从入口 F11 可进入对应业务实现。当前 `containers list` 客户端优先使用流式 `ListStream`；只有该 RPC 未实现时才回退到 `List`，所以仅在 `containers/local.go` 的 `List` 中打断点可能不会命中。`tasks ps` 在 `ListPids` 前还会查询 container/task 信息，若同时设置 `Get` 断点，会先停在那些请求上。
+
+### 分步观察创建、启动和 ps
+
+先准备 rootfs 并启动调试中的 daemon。在终端依次执行下面的命令；每次命中断点后，先在 VSCode 按 F5 继续，让终端命令完成，再执行下一步。示例使用默认容器 ID `debug-sandbox`，请先确认该 ID 未被占用。
+
+```bash
+# 1. 只创建元数据：命中 containers.service.Create → containers.local.Create。
+#    默认负载为 /bin/sleep 300，也可使用 ./dev.sh create /bin/echo hello。
+./dev.sh create
+./dev.sh ctr containers list
+
+# 2. 创建并启动 task：依次命中 tasks.Create → tasks.Start。
+./dev.sh ctr tasks start --detach debug-sandbox
+
+# 3. 比较任务列表和容器内进程查询。
+./dev.sh ctr tasks list
+./dev.sh ctr tasks ps debug-sandbox
+
+# 4. 继续至查询命令返回后清理示例。
+./dev.sh cleanup
+```
+
+`containers create` 本身不会启动 shim/runc，也不会命中 `tasks.Create`；它创建的是容器元数据和 OCI spec。`tasks start` 才会创建任务，经 daemon 的 `core/runtime/v2/task_manager.go` 的 `(*TaskManager).Create` 启动 shim，再发送 task Create/Start 请求。`./dev.sh example` 封装的 `ctr run` 会连着执行这几个阶段，也可用同一组断点观察完整流程。
+
+在 VSCode **终端 → 运行任务** 中也可直接选择 `containerd: List container metadata`、`List tasks`、`List processes in container`、`Create example metadata` 和 `Start existing container task`。查询进程和启动任务会提示输入容器 ID；`create` 与 `cleanup` 使用 `.env` 中的 `CONTAINERD_ID`，默认 `debug-sandbox`。这些任务通过独立 daemon 的 socket 和 namespace 发送请求，不会切换调试对象到 ctr。
+
 ## Attach daemon / shim
 
 需要在不同进程之间切换调试时，先用终端启动 daemon：
@@ -102,7 +146,7 @@ Launch 使用 `stopOnEntry`。先在源码设置断点，再按 F5 继续；F10 
 
 `build` 在 Linux 构建 `containerd`、`ctr`、`containerd-shim-runc-v2`，使用 `CGO_ENABLED=0`、vendor 依赖、`-gcflags='all=-N -l'`，保留 DWARF 和源码绝对路径。三个二进制均写入本目录 `bin/`，不会执行 `make install` 或替换系统 containerd。显式 Go 构建也保证 shim 应用相同的调试参数；默认标签见 [`.env.example`](.env.example)。该构建关闭可选 Btrfs/CGo 支持，和上游完整发行构建的功能范围不同。上游构建入口见 [BUILDING.md](https://github.com/containerd/containerd/blob/main/BUILDING.md) 和 [Makefile](https://github.com/containerd/containerd/blob/main/Makefile)。
 
-`GO_VERSION` 未设置时取绑定源码 `go.mod` 的最低版本；共享或本地 `.env` 中的显式配置优先。`setup` 下载官方 Go 并核对 SHA256，通过 Go module 安装 Delve。需要让 Delve 支持当前 Go 版本；若共用的旧 Delve 不兼容，按对应版本重新安装。runc 版本要求以源码 [docs/RUNC.md](https://github.com/containerd/containerd/blob/main/docs/RUNC.md) 为准，可将 `CONTAINERD_RUNC_BINARY` 指向自行构建的兼容二进制。
+`GO_VERSION` 默认为 `latest`，运行 `setup` 时选择 Go 官方最新稳定版；共享或本地 `.env` 中的显式配置优先。`setup` 下载官方 Go 并核对 SHA256，通过 Go module 安装 Delve。需要让 Delve 支持当前 Go 版本；若共用的旧 Delve 不兼容，按对应版本重新安装。runc 版本要求以源码 [docs/RUNC.md](https://github.com/containerd/containerd/blob/main/docs/RUNC.md) 为准，可将 `CONTAINERD_RUNC_BINARY` 指向自行构建的兼容二进制。
 
 F5 使用 [公共 DAP 通道](../common/README.md)，等待 Linux Delve 输出就绪后才连接；正常断开会释放调试器和锁。macOS 与 Linux 依靠 home-mount 看到相同绝对源码路径，Go 的构建缓存保存在 Linux 工具目录。
 
@@ -119,3 +163,5 @@ python3 -m unittest discover -s tests -v
 单元测试覆盖配置版本与路径隔离、已有配置/rootfs 保护、重复 daemon 检查、进程识别、源码绑定和 F5 任务顺序。
 
 2026-12-01 已在公共 Ubuntu ARM64 Host 上用 upstream `9f3f084b43b2`、Go `1.27.0`、Delve `1.27.2` 验证三个二进制构建和 version 4 独立配置。实测覆盖 daemon / ctr Launch、BusyBox 容器运行与清理、daemon `containers.(*local).Create` 和 shim `task.(*service).Exec` 源码断点、请求变量读取和单步；Attach 断开后 daemon 和容器继续运行，测试结束后相关进程已清理。containerd、公共工具、布局和 runc 四个回归套件共 37 项通过。version 2/3 配置结构仅做单元验证，未实测旧版 daemon；CRI/Kubernetes 接入未验证。
+
+2026-12-02 在同一源码版本的独立测试 daemon/namespace 中，验证 `containers list`、`tasks list`、`create`、`tasks start --detach` 和 `tasks ps`：上表 gRPC 入口及 local 业务实现共 12 处源码断点全部命中，读取 `req.Container.ID` / `r.ContainerID` 与测试容器一致。测试容器、shim 和 daemon 已清理；公共接线测试 8 项通过。

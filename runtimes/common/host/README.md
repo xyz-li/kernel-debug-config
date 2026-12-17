@@ -15,4 +15,6 @@ HOST_KERNEL=/path/to/vmlinux-arm64 ./runtimes/common/host/dev.sh create
 
 `MACHINE` 默认 `fc-ubuntu`，`HOST_IMAGE` 默认 `fc-debug-host:ubuntu24.04`，保留已有安装的名称。`HOST_KERNEL` 默认取本仓库同级的 `containerization/kernel/vmlinux-arm64`。可通过环境变量或 `runtimes/common/.env` 设置；显式环境变量优先。
 
+构建较慢时可设置 `export UBUNTU_PORTS_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports`。镜像源使用 Ubuntu ARM64 的 Ports 仓库，保留 APT 签名验证。
+
 已有 machine 直接复用；脚本不会替换它或修改全局默认 machine。Firecracker 的 `dev.sh host-create` / `host-build` 保留为本入口的兼容命令，继续读取其本地 `.env` 设置。

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate rendered Kata configuration and Linux VM prerequisites."""
 from pathlib import Path
+import os
 import sys
 import tomllib
 
@@ -17,6 +18,10 @@ for key in ('path', 'kernel'):
     path = settings.get(key)
     if not path or not Path(path).is_file():
         raise SystemExit(f'Missing real {selected}.{key} asset: {path!r}')
+if not os.access(settings['path'], os.X_OK):
+    raise SystemExit(f'{selected}.path must be executable')
+if selected == 'firecracker' and not settings.get('image'):
+    raise SystemExit('Kata runtime-rs Firecracker requires a Guest image')
 disks = [settings.get(key) for key in ('image', 'initrd') if settings.get(key)]
 if len(disks) != 1 or not Path(disks[0]).is_file():
     raise SystemExit('Configure exactly one existing Guest image or initrd')
