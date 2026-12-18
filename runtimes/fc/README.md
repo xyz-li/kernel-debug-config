@@ -21,6 +21,21 @@ open -a "Visual Studio Code" output/debug.local.code-workspace
 
 **F9** 切换断点，**F5** 继续，**F10** 单步跳过，**F11** 单步进入。按 **Shift+F5** 停止，联合调试时两侧一起退出。
 
+## VirtIO 网络收发断点
+
+1. 禁用旧断点，选择 **FC: Joint Firecracker + Guest Linux**，按 **F5**。停在 `start_kernel` 后再按 **F5**。等 `./dev.sh exec uname -r` 返回 `6.18.68`。
+2. 右键行号添加以下四个条件断点。Guest 文件在 `guest-linux/drivers/net/`，Firecracker 文件在 `firecracker-source/src/vmm/src/devices/virtio/`。
+
+| 命中顺序 | 源码位置 | 条件 |
+| --- | --- | --- |
+| ① Guest 发请求 | `virtio_net.c:3442` · `start_xmit` | `skb->len == 135` |
+| ② Firecracker 写 TAP | `net/device.rs:572` · `write_to_mmds_or_tap` | `frame_iovec.len == 147` |
+| ③ Firecracker 读 TAP | `iovec.rs:416` · `readv_from` | `ret == 147` |
+| ④ Guest 收应答 | `virtio_net.c:2643` · `virtnet_receive_done` | `skb->len == 135` |
+
+3. 选择“终端 → 运行任务 → **FC: Ping Host from Guest**”，或运行 `./dev.sh net-ping`。每次命中按 **F5** 继续，最后确认 `1 received, 0% packet loss`。
+4. 禁用四个断点，按 **Shift+F5** 停止。行号变化时，按[断点语句和监视表达式](IMPLEMENTATION.md#验证同一组网络请求和应答)定位。
+
 ## VirtIO 磁盘读请求断点
 
 1. 先禁用旧的磁盘和启动断点。启动联合调试，在 `start_kernel` 按 **F5** 继续。

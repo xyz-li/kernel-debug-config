@@ -19,8 +19,6 @@ exports.run = async () => {
     const folder = name => workspace.workspaceFolders.find(w => w.name === name);
     const root = folder('fc-debug');
     const cli = (...args) => exec(path.join(root.uri.fsPath, 'dev.sh'), args, {timeout: 65000});
-    const read = block => cli('exec', 'dd', 'if=/dev/vda', 'iflag=direct', 'of=/dev/null',
-                              'bs=4096', 'skip=' + block, 'count=1');
     const guest = 'FC Joint: Guest Linux', vmm = 'FC Joint: Firecracker';
     const sessions = new Map(), ended = new Set(), stops = [];
     const tracker = debug.registerDebugAdapterTrackerFactory('cppdbg', {
@@ -46,40 +44,30 @@ exports.run = async () => {
         return bp;
     }
 
-    async function hit(name, fn, file, expressions) {
+    async function hit(name, fn, file, expressions, inspect) {
         await waitFor(() => stops.length || ended.size, fn);
         const [session, threadId] = stops.shift() || [];
         assert.equal(session?.name, name);
-        const {stackFrames: [frame]} = await session.customRequest('stackTrace', {threadId, levels: 1});
+        const {stackFrames: [frame, caller]} = await session.customRequest('stackTrace', {threadId, levels: 2});
         log(name + ' ' + frame.name + ' line ' + frame.line);
         assert(frame.name.includes(fn));
         if (file) assert.equal(frame.source.path, file.fsPath);
-        for (const [expression, expected] of Object.entries(expressions)) {
+        const evaluate = async expression => {
             const {result} = await session.customRequest('evaluate', {expression, frameId: frame.id, context: 'watch'});
+            return result;
+        };
+        for (const [expression, expected] of Object.entries(expressions)) {
+            const result = await evaluate(expression);
             log(expression + ' = ' + result);
             assert.equal(result, expected);
         }
+        if (inspect) await inspect(evaluate, caller);
         return () => session.customRequest('continue', {threadId});
     }
 
-    try {
-        assert(await debug.startDebugging(root, 'FC: Joint Firecracker + Guest Linux'));
-        const boot = await hit(guest, 'start_kernel', null, {});
-        await boot();
-        let version;
-        for (let i = 0; i < 35 && !ended.size; i++) {
-            await delay(800);
-            const result = await cli('exec', 'uname', '-r').catch(() => null);
-            if (result) { version = result.stdout.trim(); break; }
-        }
-        assert.equal(version, '6.18.68');
-        const config = JSON.parse((await cli('api', 'GET', '/machine-config')).stdout);
-        log('Linux ' + version + ' ' + JSON.stringify(config));
-        assert.equal(config.vcpu_count, 1);
-        assert.equal(config.gdb_socket_path, '/var/tmp/fc-debug-config/joint-gdb.socket');
-
-        // Let boot I/O settle and fault in dd before instrumenting the hot path.
-        await delay(12000);
+    async function disk() {
+        const read = block => cli('exec', 'dd', 'if=/dev/vda', 'iflag=direct', 'of=/dev/null',
+                                  'bs=4096', 'skip=' + block, 'count=1');
         await read(123455);
         const worker = vscode.Uri.joinPath(folder('firecracker-source').uri, 'src/vmm/src/devices/virtio/block/virtio/worker.rs');
         const driver = vscode.Uri.joinPath(folder('guest-linux').uri, 'drivers/block/virtio_blk.c');
@@ -100,6 +88,92 @@ exports.run = async () => {
         if (result.error) throw result.error;
         log(result.stderr.trim());
         assert.match(result.stderr, /4096 bytes/);
+    }
+
+    async function network() {
+        const driver = vscode.Uri.joinPath(folder('guest-linux').uri, 'drivers/net/virtio_net.c');
+        const virtio = vscode.Uri.joinPath(folder('firecracker-source').uri, 'src/vmm/src/devices/virtio');
+        const net = vscode.Uri.joinPath(virtio, 'net/device.rs');
+        const iovec = vscode.Uri.joinPath(virtio, 'iovec.rs');
+        const route = (await cli('exec', 'ip', '-4', 'route', 'show', 'default')).stdout;
+        const gateway = route.match(/^default via ([0-9.]+)/m)?.[1];
+        assert(gateway, 'Guest needs a default route to the Host TAP');
+        const pathToHost = (await cli('exec', 'ip', '-4', 'route', 'get', gateway)).stdout;
+        const guestIP = pathToHost.match(/\bsrc ([0-9.]+)/)?.[1];
+        assert(guestIP, 'No Guest source address for the TAP gateway');
+        // Populate the neighbour cache without matching the test frame length.
+        await cli('exec', 'ping', '-4', '-n', '-c', '1', '-W', '3', gateway);
+        await breakpoint(net, 'match frame_iovec.writev_to(tap) {', 'frame_iovec.len == 147');
+        await breakpoint(iovec, 'let read = usize::try_from(ret).unwrap();', 'ret == 147');
+        await breakpoint(driver, 'err = xmit_skb(sq, skb, !use_napi);', 'skb->len == 135');
+        await breakpoint(driver, 'skb->protocol = eth_type_trans(skb, dev);', 'skb->len == 135');
+
+        // Offsets are relative to Ethernet. The TAP read still includes 12 VNET bytes.
+        const skb = n => '(int)skb->data[' + n + ']';
+        const headers = n => 'headers[' + n + '] as u32';
+        const tap = n => '(iovs[0].iov_base as *const u8)[' + (12 + n) + '] as u32';
+        let id;
+        const packet = (byte, type) => async (evaluate, caller) => {
+            if (byte === tap) {
+                assert(caller?.name.includes('read_from_mmds_or_tap'), 'Expected the VirtIO net RX path');
+                assert(Number(await evaluate('iovs[0].iov_len')) >= 147);
+            }
+            const get = async n => Number(await evaluate(byte(n)));
+            const word = async n => (await get(n)) * 256 + (await get(n + 1));
+            const address = async n => [await get(n), await get(n + 1), await get(n + 2), await get(n + 3)].join('.');
+            assert.equal(await word(12), 0x0800);
+            assert.equal(await get(14), 0x45); // IPv4, no options
+            assert.equal(await word(16), 121);
+            assert.equal(await get(23), 1);    // ICMP
+            assert.equal(await get(34), type);
+            const src = await address(26), dst = await address(30);
+            const identifier = await word(38), sequence = await word(40);
+            log(src + ' -> ' + dst + ' ICMP type=' + type + ' id=' + identifier + ' seq=' + sequence);
+            if (id === undefined) id = identifier;
+            assert.equal(src, type === 8 ? guestIP : gateway);
+            assert.equal(dst, type === 8 ? gateway : guestIP);
+            assert.equal(identifier, id);
+            assert.equal(sequence, 1);
+            // TX headers end right after the ICMP header. Elsewhere check padding past the timestamp.
+            if (byte !== headers) {
+                assert.equal(await word(58), 0x4643);
+                assert.equal(await word(60), 0x4e54);
+            }
+        };
+        const ping = cli('net-ping').catch(error => ({error}));
+        const send = await hit(guest, 'start_xmit', driver, {'skb->len': '135'}, packet(skb, 8));
+        await send();
+        const write = await hit(vmm, 'write_to_mmds_or_tap', net, {'frame_iovec.len': '147'}, packet(headers, 8));
+        await write();
+        const read = await hit(vmm, 'readv_from', iovec, {ret: '147'}, packet(tap, 0));
+        await read();
+        const receive = await hit(guest, 'virtnet_receive_done', driver, {'skb->len': '135'}, packet(skb, 0));
+        await receive();
+        const result = await ping;
+        if (result.error) throw result.error;
+        log(result.stdout.trim());
+        assert.match(result.stdout, /1 packets transmitted, 1 received, 0% packet loss/);
+    }
+
+    try {
+        assert(await debug.startDebugging(root, 'FC: Joint Firecracker + Guest Linux'));
+        const boot = await hit(guest, 'start_kernel', null, {});
+        await boot();
+        let version;
+        for (let i = 0; i < 35 && !ended.size; i++) {
+            await delay(800);
+            const result = await cli('exec', 'uname', '-r').catch(() => null);
+            if (result) { version = result.stdout.trim(); break; }
+        }
+        assert.equal(version, '6.18.68');
+        const config = JSON.parse((await cli('api', 'GET', '/machine-config')).stdout);
+        log('Linux ' + version + ' ' + JSON.stringify(config));
+        assert.equal(config.vcpu_count, 1);
+        assert.equal(config.gdb_socket_path, '/var/tmp/fc-debug-config/joint-gdb.socket');
+
+        await delay(12000);
+        if (process.env.FC_JOINT_TEST === 'net') await network();
+        else await disk();
         await debug.stopDebugging(sessions.get(guest));
         await waitFor(() => ended.has(guest) && ended.has(vmm), 'both debug sessions to stop');
         log('PASS');

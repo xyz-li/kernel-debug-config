@@ -542,6 +542,11 @@ case "$COMMAND" in
         [[ "$GUEST_MODE" == ssh ]] || fail 'The active Guest is not in SSH mode.'
         guest_ssh "$@" ;;
     exec) load_session; [[ $# -gt 0 ]] || fail 'Usage: dev.sh exec COMMAND [ARG...]'; guest_exec "$@" ;;
+    net-ping)
+        load_session
+        [[ "$ENABLE_NETWORK" == 1 ]] || fail 'VirtIO network debugging requires ENABLE_NETWORK=1.'
+        # 93 data bytes + ICMP + IPv4 + Ethernet = 135 bytes, 147 with the VNET header.
+        guest_exec ping -4 -n -c 1 -W 120 -s 93 -p 46434e54 "$HOST_IP" ;;
     check) load_session; check ;;
     api)
         [[ $# -ge 2 ]] || fail 'Usage: dev.sh api METHOD /endpoint [JSON]'

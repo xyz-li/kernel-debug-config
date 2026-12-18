@@ -49,6 +49,12 @@
       "problemMatcher": []
     },
     {
+      "label": "FC: Ping Host from Guest",
+      "type": "shell",
+      "command": "./dev.sh net-ping",
+      "problemMatcher": []
+    },
+    {
       "label": "FC: Run",
       "type": "shell",
       "command": "./dev.sh run",

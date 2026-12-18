@@ -1,6 +1,6 @@
 # Firecracker 与 Guest Linux 联合调试实现
 
-[日常启停和断点速查](README.md) · [首次搭建](#首次搭建) · [验证同一笔磁盘读取](#验证同一笔磁盘读取) · [故障排查](#故障排查) · [配置与文件](#配置与文件)
+[日常启停和断点速查](README.md) · [首次搭建](#首次搭建) · [网络收发](#验证同一组网络请求和应答) · [磁盘读取](#验证同一笔磁盘读取) · [自动复测](#自动复测) · [故障排查](#故障排查) · [配置与文件](#配置与文件)
 
 **一次 F5 启动一台 microVM 和两个 GDB 进程。** 两个 GDB 都运行在 Ubuntu Host 上。第一个调试 Firecracker 用户态进程，第二个通过该进程内置的调试服务控制 Guest vCPU。Guest 在启动用户空间前就可以命中内核断点。LiquidMetal Agent 在系统启动后负责执行测试命令。
 
@@ -63,6 +63,52 @@ Guest 侧的 `customLaunchSetupCommands` 依次发送以下 GDB/MI 命令。
 
 `-h` 指定硬件断点，`-t` 表示命中一次后删除。CPU 在早期启动时尚未建立完整的内核虚拟地址映射，硬件断点可以避免提前向内核指令地址写入补丁。随后 `launchCompleteCommand` 发送 `exec-continue`，第一次向用户展示的暂停位置是 `init/main.c` 的 `start_kernel`。本配置将用户硬件断点限制为 3 个，给入口断点预留位置。
 
+## 验证同一组网络请求和应答
+
+按[网络收发速查](README.md#virtio-网络收发断点)启动联合调试。需要 `ENABLE_NETWORK=1`。测试命令经 LiquidMetal 的 vsock 发送给 Guest，随后 Guest 通过 VirtIO 网卡向 Ubuntu Host 的 TAP 网关发出一个 IPv4 ICMP Echo 请求。Host 本机应答，整个过程无需外网、DNS 或 NAT。
+
+任务 **FC: Ping Host from Guest** 调用 `./dev.sh net-ping`。[启动脚本](run-firecracker.sh) 从运行中的 `session.json` 读取网关地址。使用默认网段时，等效命令如下。
+
+```bash
+./dev.sh exec ping -4 -n -c 1 -W 120 -s 93 -p 46434e54 172.16.51.1
+```
+
+一次只发一个请求，`-W 120` 给手动查看断点留出时间。93 字节数据加 8 字节 ICMP 头、20 字节 IPv4 头和 14 字节以太网头，得到 **135 字节**。Firecracker 和 TAP 之间还带有 12 字节的 `virtio_net_hdr_v1`，因此 VMM 两处看到 **147 字节**。这些数值针对本配置的无 VLAN、无 IPv4 选项的小包。
+
+### 四个源码断点
+
+Guest 两处都在 `drivers/net/virtio_net.c`。Firecracker 路径以 `src/vmm/src/devices/virtio/` 为起点。行号对应 Linux 6.18.68 和本次使用的 Firecracker 工作树，换版本时优先按语句定位。
+
+| 顺序 | 函数与源码语句 | 断点条件 | 此时能看到什么 |
+| --- | --- | --- | --- |
+| ① Guest TX | `start_xmit` 的 `err = xmit_skb(sq, skb, !use_napi);` | `skb->len == 135` | 请求尚未提交给 TX virtqueue，`skb->data` 从以太网头开始 |
+| ② VMM TX | `net/device.rs` 的 `write_to_mmds_or_tap`，停在 `match frame_iovec.writev_to(tap) {` | `frame_iovec.len == 147` | `process_tx` 已取出描述符。即将写入 TAP，局部变量 `headers` 已跳过 VNET 头 |
+| ③ VMM RX | `iovec.rs` 的 `readv_from`，停在 `let read = usize::try_from(ret).unwrap();` | `ret == 147` | TAP 已将应答读入 Guest 提供的缓冲区。上一层调用者应为 `Net::read_from_mmds_or_tap` |
+| ④ Guest RX | `virtnet_receive_done` 的 `skb->protocol = eth_type_trans(skb, dev);` | `skb->len == 135` | 驱动已构造接收 skb。此行执行前以太网头仍在，执行后数据起点会变化 |
+
+### 如何核对包头
+
+长度条件用于筛选候选包。每次停下后，在对应会话的“监视”中查看下表表达式。用网络字节序计算标识和序号，即高字节乘 256 再加低字节。
+
+| 位置 | ICMP 类型表达式 | 标识的两个下标 | 序号的两个下标 |
+| --- | --- | --- | --- |
+| Guest TX 和 RX | `(int)skb->data[34]` | 38、39 | 40、41 |
+| VMM TX | `headers[34] as u32` | 38、39 | 40、41 |
+| VMM RX | `(iovs[0].iov_base as *const u8)[46] as u32` | 50、51 | 52、53 |
+
+VMM RX 缓冲区仍含 VNET 头，所以所有下标加 12。读取前确认 `iovs[0].iov_len >= 147` 且 `ret == 147`。本次一段缓冲区就能容纳整帧。VMM TX 的 `headers` 只覆盖前 42 字节，刚好到 ICMP 序号为止。测试还在其余三处核对了时间戳之后的填充字节 `46 43 4e 54`。
+
+**实测结果**（同一次 VS Code 联合调试，默认网段）
+
+| 断点 | IPv4 方向 | 字节数 | ICMP 类型 | 标识 | 序号 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Guest `virtio_net.c:3442` | 172.16.51.2 → 172.16.51.1 | 135 | 8 | 44660 | 1 |
+| Firecracker `net/device.rs:572` | 172.16.51.2 → 172.16.51.1 | 147 | 8 | 44660 | 1 |
+| Firecracker `iovec.rs:416` | 172.16.51.1 → 172.16.51.2 | 147 | 0 | 44660 | 1 |
+| Guest `virtio_net.c:2643` | 172.16.51.1 → 172.16.51.2 | 135 | 0 | 44660 | 1 |
+
+四次按顺序命中，类型从请求 `8` 变为应答 `0`，源地址和目的地址对调。最后继续执行，`ping` 返回 `1 packets transmitted, 1 received, 0% packet loss`。标识随每次运行变化，只需在同一轮内相等。断点停留时间计入往返时间，测得的延迟不能代表网络性能。
+
 ## 验证同一笔磁盘读取
 
 按[速查步骤](README.md#virtio-磁盘读请求断点)启动联合调试。Guest 就绪后可运行 `./dev.sh api GET /machine-config`，确认 `vcpu_count` 为 1，且 `gdb_socket_path` 指向联合调试的 socket。自动测试在 Guest 就绪后等待 12 秒，再预读相邻块，避免加载 `dd` 时触发过多断点。
@@ -90,9 +136,14 @@ Guest 侧的 `customLaunchSetupCommands` 依次发送以下 GDB/MI 命令。
 
 本次读取只有一个数据段。Guest 表达式读取首段长度，多段请求需要汇总各段后再与总长度对比。Rust 侧的数值是本次 GDB 对 `RequestType::In` 的显示结果。核对其他操作时请查看 `request.rs` 中从 VirtIO 类型到 Rust 枚举的转换。
 
-### 自动复测
+## 自动复测
 
-准备好本地工作区、默认 Guest 和 Microsoft C/C++ 扩展后，在 `runtimes/fc` 运行 `./tests/smoke_joint.sh`。仅对可信源码运行。脚本为测试窗口关闭工作区信任检查，使用一次性配置和扩展目录，退出后清理。可通过 `VSCODE_BIN` 和 `CPPTOOLS_DIR` 指定 VS Code 可执行文件和扩展目录。
+准备好本地工作区、默认 Guest 和 Microsoft C/C++ 扩展后，先停止手动调试，在 `runtimes/fc` 下按需执行。仅对可信源码运行。脚本为测试窗口关闭工作区信任检查，使用一次性配置和扩展目录，退出后清理。可通过 `VSCODE_BIN` 和 `CPPTOOLS_DIR` 指定 VS Code 可执行文件和扩展目录。
+
+```bash
+./tests/smoke_joint.sh net    # 网络，预热邻居缓存后核对四个断点和一次 ICMP 往返
+./tests/smoke_joint.sh disk   # 磁盘，核对两个断点和一次 4 KiB 读取。省略参数也运行此项
+```
 
 [测试脚本](tests/smoke_joint.sh) 打开真实 VS Code 窗口。[测试扩展](tests/joint/probe.js) 调用 `debug.startDebugging` 启动具名组合，检查 `start_kernel`、内核版本和 API 配置。它按源码语句定位断点，通过调试适配器读取栈帧和表达式，验证先后顺序、源码路径、字段值和读取结果。最后从 Guest 侧发出停止请求，收到两个会话的终止事件后输出 `PASS`。这项测试覆盖调试配置和实际 I/O，键盘映射由用户的 VS Code 设置决定。
 
@@ -111,6 +162,7 @@ VMM GDB 暂停 Firecracker 时，进程内的 Guest 调试服务和设备线程�
 | 等待联合调试 socket 超时 | 禁用 `main` 和 `builder.rs` 的早期断点，检查任务终端和 Host 的 `WORKDIR/launcher.log`。若首次准备磁盘耗时较长，先单独执行 `./dev.sh prepare`。 |
 | Guest 断点灰色或跳错文件 | 在“调用堆栈”选择 Guest 会话。检查 `guest-linux` 目录和默认 `WORKDIR`，停止后执行 `./dev.sh guest-source --refresh`。另一侧调试器可能无法识别这份源码。 |
 | 启动缓慢或反复停在块设备驱动 | 先禁用热路径上的断点，等待 Guest 就绪后再按目标扇区设置条件。 |
+| 网络断点未命中或只有发送侧命中 | 先禁用断点，执行 `./dev.sh exec ip -4 route` 和 `./dev.sh net-ping` 确认网关可达。检查两处 135 字节和两处 147 字节的条件。若暂停时间过长导致超时，继续两侧后重发。 |
 | `dd` 或 Guest 调试请求一直等待 | 先继续暂停的 Firecracker，再检查 Guest 是否停在断点。两侧都继续后，等待 I/O 完成。 |
 | 提示运行锁已占用 | 先结束上一次调试或命令行实例。同一工作目录只能由一个启动器持有。 |
 

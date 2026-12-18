@@ -26,6 +26,7 @@ Usage: ./dev.sh [--mode liquidmetal|serial|ssh] COMMAND [arguments]
   console       Open the guest serial console; Ctrl+] disconnects
   ssh [CMD...]  Open a guest SSH shell or run a command (ssh mode)
   exec CMD...   Run through LiquidMetal vsock or SSH, according to active mode
+  net-ping      Send one identifiable IPv4 echo request to the active TAP gateway
   check         Verify guest, gateway, external IP and DNS
   api METHOD PATH [JSON]   Call Firecracker's Unix socket API
   stop          Stop only the microVM managed by this directory
@@ -102,7 +103,7 @@ case ${1:-help} in
     import) import_existing ;;
     setup) import_agents; linux setup ;;
     guest-source) shift; exec "$FC_DIR/guest-source.sh" "$@" ;;
-    doctor|build|guest-export|guest-kernel|prepare|run|debug|guest-debug|guest-gdb|console|ssh|exec|check|api|stop) linux "$@" ;;
+    doctor|build|guest-export|guest-kernel|prepare|run|debug|guest-debug|guest-gdb|console|ssh|exec|net-ping|check|api|stop) linux "$@" ;;
     shell)
         if [[ $(uname -s) == Darwin ]]; then
             exec container machine run -n "$MACHINE" --root -it -- /bin/bash
