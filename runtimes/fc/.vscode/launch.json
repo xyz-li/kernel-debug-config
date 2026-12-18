@@ -1,6 +1,109 @@
 {
   "version": "0.2.0",
+  "compounds": [
+    {
+      "name": "FC: Joint Firecracker + Guest Linux",
+      "configurations": ["FC Joint: Firecracker", "FC Joint: Guest Linux"],
+      "preLaunchTask": "FC: Prepare Guest kernel",
+      "stopAll": true,
+      "presentation": {"group": "FC", "order": 1}
+    }
+  ],
   "configurations": [
+    {
+      "name": "FC: Debug Guest Linux kernel",
+      "type": "cppdbg",
+      "request": "launch",
+      "preLaunchTask": "FC: Prepare Guest kernel",
+      "targetArchitecture": "arm64",
+      "program": "/var/tmp/fc-debug-config/linux-6.18.68/vmlinux",
+      "cwd": "/var/tmp/fc-debug-config/linux-6.18.68",
+      "MIMode": "gdb",
+      "unknownBreakpointHandling": "stop",
+      "launchCompleteCommand": "exec-continue",
+      "hardwareBreakpoints": {"require": true, "limit": 3},
+      "pipeTransport": {
+        "pipeProgram": "${workspaceFolder}/gdb-pipe.sh",
+        "pipeArgs": ["--guest-kernel"],
+        "debuggerPath": "/usr/bin/gdb",
+        "quoteArgs": false
+      },
+      "sourceFileMap": {
+        "/var/tmp/fc-debug-config/linux-6.18.68": {
+          "editorPath": "${workspaceFolder}/output/guest/source/linux-6.18.68",
+          "useForBreakpoints": true
+        }
+      },
+      "customLaunchSetupCommands": [
+        {"text": "-file-exec-and-symbols /var/tmp/fc-debug-config/linux-6.18.68/vmlinux"},
+        {"text": "-target-select remote /var/tmp/fc-debug-config/gdb.socket"},
+        {"text": "-break-insert -h -t start_kernel"}
+      ]
+    },
+    {
+      "name": "FC Joint: Firecracker",
+      "presentation": {"hidden": true},
+      "type": "cppdbg",
+      "request": "launch",
+      "targetArchitecture": "arm64",
+      "program": "${workspaceFolder}/bin/firecracker-debug",
+      "args": [
+        "--id",
+        "fc-debug-config",
+        "--api-sock",
+        "/var/tmp/fc-debug-config/api.socket",
+        "--config-file",
+        "/var/tmp/fc-debug-config/config.json",
+        "--level",
+        "Debug"
+      ],
+      "MIMode": "gdb",
+      "cwd": "${workspaceFolder}",
+      "stopAtEntry": false,
+      "unknownBreakpointHandling": "stop",
+      "externalConsole": false,
+      "pipeTransport": {
+        "pipeProgram": "${workspaceFolder}/gdb-pipe.sh",
+        "pipeArgs": ["--joint-vmm", "--guest-mode", "liquidmetal"],
+        "debuggerPath": "/usr/bin/gdb",
+        "quoteArgs": false
+      },
+      "setupCommands": [
+        {"text": "set pagination off"},
+        {"text": "handle SIG35 nostop noprint pass"},
+        {"text": "set breakpoint pending on"}
+      ]
+    },
+    {
+      "name": "FC Joint: Guest Linux",
+      "type": "cppdbg",
+      "request": "launch",
+      "presentation": {"hidden": true},
+      "targetArchitecture": "arm64",
+      "program": "/var/tmp/fc-debug-config/linux-6.18.68/vmlinux",
+      "cwd": "/var/tmp/fc-debug-config/linux-6.18.68",
+      "MIMode": "gdb",
+      "unknownBreakpointHandling": "stop",
+      "launchCompleteCommand": "exec-continue",
+      "hardwareBreakpoints": {"require": true, "limit": 3},
+      "pipeTransport": {
+        "pipeProgram": "${workspaceFolder}/gdb-pipe.sh",
+        "pipeArgs": ["--joint-guest", "--guest-mode", "liquidmetal"],
+        "debuggerPath": "/usr/bin/gdb",
+        "quoteArgs": false
+      },
+      "sourceFileMap": {
+        "/var/tmp/fc-debug-config/linux-6.18.68": {
+          "editorPath": "${workspaceFolder}/output/guest/source/linux-6.18.68",
+          "useForBreakpoints": true
+        }
+      },
+      "customLaunchSetupCommands": [
+        {"text": "-file-exec-and-symbols /var/tmp/fc-debug-config/linux-6.18.68/vmlinux"},
+        {"text": "-target-select remote /var/tmp/fc-debug-config/joint-gdb.socket"},
+        {"text": "-break-insert -h -t start_kernel"}
+      ]
+    },
     {
       "name": "FC: Boot microVM (Ubuntu Host)",
       "preLaunchTask": "FC: Build",

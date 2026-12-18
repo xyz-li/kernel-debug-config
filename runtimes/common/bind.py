@@ -23,7 +23,8 @@ if not (source / marker).is_file():
 directory = root / kind
 source_name = {"fc": "firecracker", "ch": "cloud-hypervisor", "gv": "gvisor"}.get(kind, kind)
 template = directory / f"{source_name}.code-workspace"
-settings = json.loads(template.read_text()).get("settings", {})
+workspace_template = json.loads(template.read_text())
+settings = workspace_template.get("settings", {})
 if kind == "gv":
     # gopls does not expand VSCode workspace variables in build.env. An absolute
     # driver also takes precedence over the upstream folder's native Bazel driver.
@@ -66,5 +67,8 @@ output.mkdir(exist_ok=True)
 workspace = output / "debug.local.code-workspace"
 data = {"folders": [{"name": f"{kind}-debug", "path": ".."}, {"name": f"{source_name}-source", "path": str(source)}],
         "settings": settings}
+if kind == "fc":
+    guest = next(folder for folder in workspace_template["folders"] if folder["name"] == "guest-linux")
+    data["folders"].append(dict(guest, path=os.path.relpath(directory / guest["path"], output)))
 workspace.write_text(json.dumps(data, indent=2) + "\n")
 print(f"Bound {kind} source. Open in VSCode: {workspace}")

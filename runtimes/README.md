@@ -68,13 +68,13 @@ git clone https://github.com/containerd/containerd.git "$HOME/src/containerd"
 ./runtimes/containerd/dev.sh setup
 ```
 
-FC 还需要准备 Guest kernel/rootfs，首次导入或下载方式见 [FC 快速开始](fc/README.md#快速开始)。`setup` 是首次安装依赖，日常 F5 不会重复执行它。
+FC 还需要准备 Guest kernel/rootfs，首次导入或下载方式见 [FC 首次搭建](fc/IMPLEMENTATION.md#首次搭建)。`setup` 是首次安装依赖，日常 F5 不会重复执行它。
 
 Cloud Hypervisor 使用同一个 Ubuntu Host，默认只复用 FC 的基础 Ubuntu rootfs，自动下载并校验 CH 官方 ARM64 内核；独立运行盘、TAP 和子网位于 `runtimes/ch/` 对应的配置中。串口、SSH、VMM/Guest 内核调试及完整启动步骤见 [CH 指南](ch/README.md)。
 
 分别在 VSCode 打开所选环境的 `runtimes/<环境>/output/debug.local.code-workspace`（例如 `runtimes/ch/output/debug.local.code-workspace`）。工作区同时显示配置目录和真正的源码目录，断点应设置在 `*-source` 文件夹下。
 
-打开方式是 **文件（File）→ 从文件打开工作区（Open Workspace from File…）**，然后选择对应的 `.code-workspace` 文件。该文件描述需要一起打开的目录和工作区设置，VSCode 会据此载入配置目录、源码目录以及调试选项。FC 的菜单操作、目录说明和 macOS 终端打开命令见 [FC README](fc/README.md#在-vscode-中从文件打开工作区)。
+打开方式是 **文件（File）→ 从文件打开工作区（Open Workspace from File…）**，然后选择对应的 `.code-workspace` 文件。该文件描述需要一起打开的目录和工作区设置，VSCode 会据此载入配置目录、源码目录以及调试选项。FC 的菜单操作、目录说明和 macOS 终端打开命令见 [FC 工作区配置](fc/IMPLEMENTATION.md#打开-vs-code-工作区)。
 
 1. 选择相应的 Launch 配置，F5 自动在 Ubuntu Host 编译，成功后启动调试；Kata / FC / CH 的入口配置自动设置 Rust main 断点，gVisor / runc / containerd 使用 `stopOnEntry`。
 2. 在源码中按 F9 设置业务断点，F5 继续；F10 单步跳过，F11 单步进入，Shift+F11 返回调用者。
@@ -83,6 +83,7 @@ Cloud Hypervisor 使用同一个 Ubuntu Host，默认只复用 FC 的基础 Ubun
 | 调试配置 | F5 自动执行的启动前任务 |
 | --- | --- |
 | FC Launch | `FC: Build` → Linux GDB 启动 FC |
+| [FC Guest 内核与联合调试](fc/README.md) | `FC: Prepare Guest kernel` → 在 `start_kernel` 暂停。详见[联合调试实现](fc/IMPLEMENTATION.md) |
 | CH Launch（串口 / SSH / Linux 本地） | `CH: Build` → 准备独立 Guest 磁盘和网络 → Linux GDB 停在 `cloud_hypervisor::main` |
 | QEMU Build and debug | QEMU C 源码增量构建 → 独立 Debian Guest → GDB 在 `main` 暂停 |
 | gVisor Launch / Run sandbox | Bazel debug 构建 → 启动 Delve 和 macOS 转发 → 等待 Linux Delve 就绪 |
@@ -95,7 +96,7 @@ Cloud Hypervisor 使用同一个 Ubuntu Host，默认只复用 FC 的基础 Ubun
 
 Attach 配置连接已经运行的进程，保留与该进程匹配的二进制；gVisor / runc / containerd Attach 会自动启动 Delve 通道。手工构建仍可运行各环境的 `dev.sh build`。
 
-FC 现在提供 LiquidMetal、无 Agent 串口、无 Agent SSH 三种 Launch 配置，都支持 F5 自动构建。在命令行使用 `./runtimes/fc/dev.sh --mode serial run` 或 `--mode ssh run`；原有 LiquidMetal 仍为默认。三种模式的 Guest 交互、密钥管理和 VSCode 用法见 [FC Guest 控制模式](fc/README.md#guest-控制模式)。
+FC 现在提供 LiquidMetal、无 Agent 串口、无 Agent SSH 三种 Launch 配置，都支持 F5 自动构建。在命令行使用 `./runtimes/fc/dev.sh --mode serial run` 或 `--mode ssh run`；原有 LiquidMetal 仍为默认。三种模式的 Guest 交互、密钥管理和 VSCode 用法见 [FC Guest 控制模式](fc/IMPLEMENTATION.md#guest-控制模式)。
 
 源码采用默认的同级目录布局时，FC、CH、Kata、runc、containerd 可以直接用“文件 → 从文件打开工作区”选择公开模板。gVisor 请使用 `bind` 生成的工作区，以加载本机 Linux 包驱动路径：
 

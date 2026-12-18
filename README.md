@@ -32,7 +32,7 @@ kernel-debug-config/
 | [网络实验](network/README.md) | 各实验的拓扑、部署脚本和配置 |
 | [公共 Ubuntu Host](runtimes/common/host/README.md) | FC、CH、gVisor、Kata、runc、containerd 共用的 Host 镜像与创建入口 |
 
-启动路径断点分别见 [Firecracker VM 启动](runtimes/fc/README.md#vm-启动路径断点)、[QEMU VM 启动](runtimes/qemu/README.md#vm-启动路径断点)和 [gVisor Sentry boot](runtimes/gv/README.md#在-sentry-boot-开头设置断点)。前两者由 GDB 启动 VMM 进程并在创建虚拟机时暂停；gVisor 则由 Delve 附加独立的 Sentry 进程。
+启动路径断点分别见 [Firecracker VM 启动](runtimes/fc/IMPLEMENTATION.md#vm-启动路径断点)、[QEMU VM 启动](runtimes/qemu/README.md#vm-启动路径断点)和 [gVisor Sentry boot](runtimes/gv/README.md#在-sentry-boot-开头设置断点)。前两者由 GDB 启动 VMM 进程并在创建虚拟机时暂停；gVisor 则由 Delve 附加独立的 Sentry 进程。
 
 从仓库根目录使用统一入口：
 

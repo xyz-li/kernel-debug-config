@@ -1,10 +1,12 @@
 {
   "folders": [
     {"name": "fc-debug", "path": "."},
-    {"name": "firecracker-source", "path": "../../../firecracker"}
+    {"name": "firecracker-source", "path": "../../../firecracker"},
+    {"name": "guest-linux", "path": "output/guest/source/linux-6.18.68"}
   ],
   "settings": {
     "debug.allowBreakpointsEverywhere": true,
+    "files.readonlyInclude": {"**/output/guest/source/linux-*/**": true},
     "rust-analyzer.cargo.target": "aarch64-unknown-linux-musl",
     "rust-analyzer.cargo.buildScripts.enable": false,
     "rust-analyzer.procMacro.enable": false,

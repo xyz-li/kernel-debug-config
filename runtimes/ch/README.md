@@ -14,7 +14,7 @@ git clone https://github.com/cloud-hypervisor/cloud-hypervisor.git "$HOME/src/cl
 ./runtimes/ch/dev.sh run
 ```
 
-默认直接复用已有 FC 环境的 `/var/tmp/fc-debug-config/rootfs.ext4` **基础文件系统**。这不是运行盘；CH 会离线注入自己的配置，再为每次运行复制独立磁盘。没有基础镜像时，先按 [FC 快速开始](../fc/README.md#快速开始)准备 Host 和基础镜像，或在 CH 的 `.env` 中指定已有 Ubuntu/systemd **裸 ext4 文件系统**的 `BASE_ROOTFS`。带分区表的 cloud image 和 qcow2 不能直接用于此注入脚本。
+默认直接复用已有 FC 环境的 `/var/tmp/fc-debug-config/rootfs.ext4` **基础文件系统**。这不是运行盘；CH 会离线注入自己的配置，再为每次运行复制独立磁盘。没有基础镜像时，先按 [FC 首次搭建](../fc/IMPLEMENTATION.md#首次搭建)准备 Host 和基础镜像，或在 CH 的 `.env` 中指定已有 Ubuntu/systemd **裸 ext4 文件系统**的 `BASE_ROOTFS`。带分区表的 cloud image 和 qcow2 不能直接用于此注入脚本。
 
 还没有 Host 时，先配置 `runtimes/common/.env` 中的 `HOST_KERNEL`，执行 `./runtimes/common/host/dev.sh create`。Host 由[共享入口](../common/host/README.md)管理，不会替换已有 machine 或修改全局默认 machine。Linux ARM64 原生主机跳过 Host 创建，在本目录以 root 执行相同命令。
 

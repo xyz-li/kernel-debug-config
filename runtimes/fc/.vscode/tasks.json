@@ -36,6 +36,19 @@
       "group": "build"
     },
     {
+      "label": "FC: Prepare Guest kernel",
+      "dependsOn": "FC: Build",
+      "type": "shell",
+      "command": "./dev.sh guest-source",
+      "problemMatcher": []
+    },
+    {
+      "label": "FC: Read 4 KiB from Guest disk",
+      "type": "shell",
+      "command": "./dev.sh exec dd if=/dev/vda iflag=direct of=/dev/null bs=4096 skip=123456 count=1",
+      "problemMatcher": []
+    },
+    {
       "label": "FC: Run",
       "type": "shell",
       "command": "./dev.sh run",

@@ -421,6 +421,17 @@ PY
     FC_PID=$!
     printf '%s\n' "$FC_PID" > "$WORKDIR/firecracker.pid"
     log "Firecracker PID=$FC_PID; API=$API_SOCKET; console=$WORKDIR/console.log"
+    if [[ "$COMMAND" == guest-mi ]]; then
+        local attempt
+        for ((attempt=0; attempt<200; attempt++)); do
+            kill -0 "$FC_PID" 2>/dev/null || fail 'Firecracker exited before the GDB socket was ready.'
+            [[ -S "$GDB_SOCKET" ]] && break
+            sleep 0.05
+        done
+        [[ -S "$GDB_SOCKET" ]] || fail 'Timed out waiting for the Guest GDB socket.'
+        gdb -q -nx "$@" >&3
+        return
+    fi
     if [[ "$GUEST_DEBUG" == 1 ]]; then
         log 'Guest waits for GDB. In another terminal: ./dev.sh guest-gdb'
     elif [[ "$GUEST_MODE" == serial ]]; then
@@ -460,6 +471,22 @@ case "$COMMAND" in
         log "Imported base artifacts to $destination" ;;
     setup) setup ;;
     doctor) doctor ;;
+    guest-export)
+        [[ "$KERNEL" == "$GUEST_IMAGE" && "$VMLINUX" == "$GUEST_TREE/vmlinux" && -s "$VMLINUX" ]] ||
+            fail 'Guest F5 requires the built-in Image and vmlinux. Run ./dev.sh build first.'
+        [[ "$1" =~ ^export\.[a-zA-Z0-9]+$ ]] || fail 'Invalid export directory.'
+        export_dir=$FC_DIR/output/guest/$1
+        exec 9> "$WORKDIR/run.lock"
+        flock -n 9 || fail 'Stop the running VM before exporting kernel sources.'
+        build_id=$(readelf -n "$VMLINUX" | awk '/Build ID:/ {print $3}')
+        [[ -n "$build_id" ]] || fail 'Missing vmlinux build ID.'
+        if [[ "$build_id" != "$2" ]]; then
+            cd "$GUEST_TREE"
+            find . -type f \( -name '*.c' -o -name '*.h' -o -name '*.S' -o -name '*.s' \
+                -o -name '*.rs' -o -name '*.inc' -o -name '*.lds.S' -o -name 'Makefile' -o -name '.config' \) \
+                -print0 | tar --null -T - -cf "$export_dir/source.tar"
+            printf '%s\n' "$build_id" > "$export_dir/build-id"
+        fi ;;
     build)
         build_fc
         if [[ "$KERNEL" == "$GUEST_IMAGE" ]]; then
@@ -477,6 +504,29 @@ case "$COMMAND" in
         prepare ;;
     run|debug) run_vm ;;
     debug-mi) run_vm "$@" ;;
+    joint-vmm)
+        # The VMM debugger alone owns the VM, run.lock, PTY and network.
+        GUEST_DEBUG=1
+        GDB_SOCKET=$WORKDIR/joint-gdb.socket
+        COMMAND=debug-mi
+        run_vm "$@" ;;
+    joint-guest)
+        # The compound starts both adapters concurrently. Never probe by
+        # connecting: Firecracker accepts exactly one GDB client.
+        GDB_SOCKET=$WORKDIR/joint-gdb.socket
+        for ((attempt=0; attempt<400; attempt++)); do
+            [[ -S "$GDB_SOCKET" ]] && break
+            sleep 0.05
+        done
+        [[ -S "$GDB_SOCKET" ]] || fail 'Joint VMM GDB socket not ready. Check launcher.log.'
+        exec gdb -q -nx "$@" ;;
+    guest-mi)
+        [[ "$KERNEL" == "$GUEST_IMAGE" && "$VMLINUX" == "$GUEST_TREE/vmlinux" ]] ||
+            fail 'The Guest kernel launch requires the default Image and vmlinux.'
+        GUEST_DEBUG=1
+        # Reserve the original stdout for MI. The EXIT trap owns this VM only.
+        exec 3>&1 >> "$WORKDIR/launcher.log" 2>&1
+        run_vm "$@" ;;
     guest-debug) GUEST_DEBUG=1; run_vm ;;
     guest-gdb)
         [[ -s "$VMLINUX" ]] || fail 'Set VMLINUX to the unstripped ELF matching KERNEL.'

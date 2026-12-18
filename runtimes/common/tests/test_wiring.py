@@ -115,7 +115,9 @@ print(Path(__file__).resolve().parents[1])
                     expected_settings['go.alternateTools'] = {'go': str(go.resolve())}
                 self.assertEqual(workspace['settings'], expected_settings)
                 self.assertEqual([folder['name'] for folder in workspace['folders']],
-                                 [f'{kind}-debug', f'{source_name}-source'])
+                                 [f'{kind}-debug', f'{source_name}-source'] + (['guest-linux'] if kind == 'fc' else []))
+                if kind == 'fc':
+                    self.assertEqual(workspace['folders'][2]['path'], 'guest/source/linux-6.18.68')
                 self.assertEqual((directory / 'output' / workspace['folders'][0]['path']).resolve(),
                                  directory.resolve())
                 self.assertEqual((source / marker).read_text(), 'fixture\n')
@@ -178,8 +180,12 @@ print(Path(__file__).resolve().parents[1])
             for label in tasks:
                 commands(label)
             launch = json.loads((directory / '.vscode/launch.json').read_text())
+            shared_tasks = {child: group['preLaunchTask']
+                            for group in launch.get('compounds', []) if 'preLaunchTask' in group
+                            for child in group['configurations']}
             for config in launch['configurations']:
-                chain = commands(config['preLaunchTask']) if 'preLaunchTask' in config else []
+                task = config.get('preLaunchTask', shared_tasks.get(config['name']))
+                chain = commands(task) if task else []
                 if config['request'] == 'attach':
                     self.assertFalse(any(command.startswith('./dev.sh build') for command in chain), config['name'])
                     if kind in ('gv', 'runc', 'containerd'):

@@ -17,6 +17,7 @@ Usage: ./dev.sh [--mode liquidmetal|serial|ssh] COMMAND [arguments]
   setup         Install Linux dependencies; import existing agent/release binaries
   build         Build Firecracker with GDB support and prepare the default Guest kernel
   guest-kernel  Build the default ARM64 Guest Image and matching vmlinux
+  guest-source  Refresh the local VS Code source mirror from the Guest build
   prepare       Prepare kernel, rootfs and JSON; does not start a VM
   run           Start an isolated microVM; Ctrl+C cleans its TAP/NAT rules
   debug         Launch Firecracker under GDB (break at main)
@@ -100,7 +101,8 @@ case ${1:-help} in
     host-create) create_host ;;
     import) import_existing ;;
     setup) import_agents; linux setup ;;
-    doctor|build|guest-kernel|prepare|run|debug|guest-debug|guest-gdb|console|ssh|exec|check|api|stop) linux "$@" ;;
+    guest-source) shift; exec "$FC_DIR/guest-source.sh" "$@" ;;
+    doctor|build|guest-export|guest-kernel|prepare|run|debug|guest-debug|guest-gdb|console|ssh|exec|check|api|stop) linux "$@" ;;
     shell)
         if [[ $(uname -s) == Darwin ]]; then
             exec container machine run -n "$MACHINE" --root -it -- /bin/bash
