@@ -1,6 +1,6 @@
 # Firecracker 与 Guest Linux 联合调试实现
 
-[日常启停和断点速查](README.md) · [首次搭建](#首次搭建) · [网络收发](#验证同一组网络请求和应答) · [磁盘读取](#验证同一笔磁盘读取) · [自动复测](#自动复测) · [故障排查](#故障排查) · [配置与文件](#配置与文件)
+[日常启停和断点速查](README.md) · [首次搭建](#首次搭建) · [vsock 收发](#验证-vsock-双向数据) · [网络收发](#验证同一组网络请求和应答) · [磁盘读取](#验证同一笔磁盘读取) · [自动复测](#自动复测) · [故障排查](#故障排查) · [配置与文件](#配置与文件)
 
 **一次 F5 启动一台 microVM 和两个 GDB 进程。** 两个 GDB 都运行在 Ubuntu Host 上。第一个调试 Firecracker 用户态进程，第二个通过该进程内置的调试服务控制 Guest vCPU。Guest 在启动用户空间前就可以命中内核断点。LiquidMetal Agent 在系统启动后负责执行测试命令。
 
@@ -62,6 +62,50 @@ Guest 侧的 `customLaunchSetupCommands` 依次发送以下 GDB/MI 命令。
 ```
 
 `-h` 指定硬件断点，`-t` 表示命中一次后删除。CPU 在早期启动时尚未建立完整的内核虚拟地址映射，硬件断点可以避免提前向内核指令地址写入补丁。随后 `launchCompleteCommand` 发送 `exec-continue`，第一次向用户展示的暂停位置是 `init/main.c` 的 `start_kernel`。本配置将用户硬件断点限制为 3 个，给入口断点预留位置。
+
+## 验证 vsock 双向数据
+
+按 [vsock 收发速查](README.md#virtio-vsock-收发断点)启动联合调试。等 Guest Agent 就绪后再设置断点，因为检查版本的 `./dev.sh exec uname -r` 也会使用 vsock。运行任务 **FC: Echo marker over vsock** 等同于在 `fc-debug` 终端执行以下命令。
+
+```bash
+./dev.sh exec printf FC-VSOCK-TRACE-2026
+```
+
+本次验证使用联合配置的 LiquidMetal 模式。Host 请求 Guest 执行 `printf`，Guest 将固定的 19 字节标记原样写到标准输出。通信走 virtio-vsock，无需 IP 地址或 TAP 网关。串口和 SSH 模式没有启用这个设备。
+
+### 一次请求如何往返
+
+[run-firecracker.sh](run-firecracker.sh) 的 `guest_exec` 启动 Host 上的 `vsock-connect`，连接 `WORKDIR/vsock.socket`，发送 `CONNECT 1024`。Firecracker 的 `unix/muxer.rs` 为本次连接分配 Host 端口。连接建立后，客户端发送 Agent 请求。以下 RX、TX 均按 **Guest 队列方向** 命名，所以 Host 发出的请求先命中 Firecracker 的 `process_rx`。
+
+| 顺序 | 断点所在函数和语句 | 此时的数据 |
+| --- | --- | --- |
+| ① Firecracker RX | `process_rx` 中的 `queue.add_used(index, used_len).unwrap_or_else(\|err\| {` | 后端已把请求写入 Guest 提供的缓冲区，`commit_hdr` 已写入包头，即将更新已用描述符环 |
+| ② Guest RX | `virtio_transport_rx_work` 中的 `virtio_transport_recv_pkt(&virtio_transport, skb);` | 驱动已取出并检查接收缓冲区，准备把数据交给 vsock 协议栈 |
+| ③ Guest TX | `virtio_transport_send_pkt` 中的 `if (le64_to_cpu(hdr->dst_cid) == vsock->guest_cid) {` | Agent 正在回传标准输出，能在提交 TX 队列前读取标记 |
+| ④ Firecracker TX | `process_tx` 中的 `self.backend.send_pkt(&self.tx_packet);` | Firecracker 已解析 TX 描述符链，准备把标记交给后端并写回 Host 连接 |
+
+### 包头与载荷的核对方法
+
+Firecracker 侧在 `src/vmm/src/devices/virtio/vsock/device.rs` 查看 `self.rx_packet.hdr` 或 `self.tx_packet.hdr`。Guest 侧在 `net/vmw_vsock/virtio_transport.c` 查看 `((struct virtio_vsock_hdr *)skb->head)->op`。实测接收处的局部变量 `hdr` 被编译器优化掉，从 `skb->head` 取值仍可用。把表达式末尾的 `op` 换成 `src_cid`、`dst_cid`、`src_port`、`dst_port` 和 `len` 即可比对两个方向。
+
+| 实测断点 | 源 CID 和端口 → 目的 CID 和端口 | `op` | 数据长度 |
+| --- | --- | ---: | ---: |
+| Firecracker `device.rs:210` | `2:1073741831 → 3:1024` | 5 | 85 B |
+| Guest `virtio_transport.c:664` | `2:1073741831 → 3:1024` | 5 | 85 B |
+| Guest `virtio_transport.c:250` | `3:1024 → 2:1073741831` | 5 | 19 B |
+| Firecracker `device.rs:243` | `3:1024 → 2:1073741831` | 5 | 19 B |
+
+上表来自同一次自动复测。四处均为流式连接（类型 1）的数据包（`VIRTIO_VSOCK_OP_RW = 5`）。Host 端口由 Firecracker 动态分配，Guest 端口由 `AGENT_PORT` 指定，默认为 1024。应在同一轮检查两个端点是否原样对调。握手、流控和关闭包也会经过这些函数，因此速查页用长度筛选，再通过操作码、端点和载荷确认。
+
+**为什么请求有时是 80 字节？** 此次 Agent 请求包含 5 字节应用层帧头和下面的 80 字节 JSON。帧头和 JSON 分两次写入流。自动复测时两者合在一个 85 字节数据包内，另一次直接运行 VS Code 任务时，帧头单独到达，两侧都在 80 字节的 JSON 处停下。两轮的标准输出数据包都是 19 字节，Host 均收到 `FC-VSOCK-TRACE-2026`。长度条件只适用于本例，流式传输的分段可能因版本和时序变化。
+
+```json
+{"version":1,"op":"exec","exec":{"cmd":"printf","args":["FC-VSOCK-TRACE-2026"]}}
+```
+
+**如何查看实际数据？** Guest 的 `skb->data` 指向载荷。回传时检查 `(int)skb->data[0]` 和 `(int)skb->data[1]`，应分别为 70 和 67，即 `F` 和 `C`。Firecracker 的 `hdr.len` 只计算载荷。RX 的 `used_len` 还包含 44 字节 VirtIO vsock 头，因此上表首次断点处为 129。TX 实测有两个 iovec，分别存放 44 字节头和 19 字节标记。
+
+[自动测试](tests/joint/probe.js) 在四处逐字节读取缓冲区，检查完整 JSON、回传标记和 Host 收到的标准输出。读取 VMM 的 TX 缓冲区时使用当前 ARM64 构建的 Rust `Vec` 调试字段和 iovec 布局。更换工具链或驱动后，如布局或分段改变，应先检查描述符和实际长度，再调整表达式。
 
 ## 验证同一组网络请求和应答
 
@@ -141,6 +185,7 @@ VMM RX 缓冲区仍含 VNET 头，所以所有下标加 12。读取前确认 `io
 准备好本地工作区、默认 Guest 和 Microsoft C/C++ 扩展后，先停止手动调试，在 `runtimes/fc` 下按需执行。仅对可信源码运行。脚本为测试窗口关闭工作区信任检查，使用一次性配置和扩展目录，退出后清理。可通过 `VSCODE_BIN` 和 `CPPTOOLS_DIR` 指定 VS Code 可执行文件和扩展目录。
 
 ```bash
+./tests/smoke_joint.sh vsock  # 核对四个数据断点、连接端点、请求内容和回传标记
 ./tests/smoke_joint.sh net    # 网络，预热邻居缓存后核对四个断点和一次 ICMP 往返
 ./tests/smoke_joint.sh disk   # 磁盘，核对两个断点和一次 4 KiB 读取。省略参数也运行此项
 ```
@@ -161,6 +206,7 @@ VMM GDB 暂停 Firecracker 时，进程内的 Guest 调试服务和设备线程�
 | --- | --- |
 | 等待联合调试 socket 超时 | 禁用 `main` 和 `builder.rs` 的早期断点，检查任务终端和 Host 的 `WORKDIR/launcher.log`。若首次准备磁盘耗时较长，先单独执行 `./dev.sh prepare`。 |
 | Guest 断点灰色或跳错文件 | 在“调用堆栈”选择 Guest 会话。检查 `guest-linux` 目录和默认 `WORKDIR`，停止后执行 `./dev.sh guest-source --refresh`。另一侧调试器可能无法识别这份源码。 |
+| vsock 命令卡住或断点命中其他请求 | 检查两个会话的暂停状态，逐次继续。禁用断点后单独执行 `./dev.sh exec uname -r` 验证 Agent 已就绪。重新启用断点后只运行一次标记任务，保持标记和 `printf` 参数不变。 |
 | 启动缓慢或反复停在块设备驱动 | 先禁用热路径上的断点，等待 Guest 就绪后再按目标扇区设置条件。 |
 | 网络断点未命中或只有发送侧命中 | 先禁用断点，执行 `./dev.sh exec ip -4 route` 和 `./dev.sh net-ping` 确认网关可达。检查两处 135 字节和两处 147 字节的条件。若暂停时间过长导致超时，继续两侧后重发。 |
 | `dd` 或 Guest 调试请求一直等待 | 先继续暂停的 Firecracker，再检查 Guest 是否停在断点。两侧都继续后，等待 I/O 完成。 |

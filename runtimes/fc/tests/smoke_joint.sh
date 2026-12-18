@@ -5,7 +5,10 @@ cd "$(dirname "$0")/.."
 export FC_JOINT_TEST=${1:-disk}
 case "$FC_JOINT_TEST" in
     disk|net) ;;
-    *) echo 'Usage: ./tests/smoke_joint.sh [disk|net]' >&2; exit 2 ;;
+    vsock)
+        source ./config.sh
+        export FC_JOINT_AGENT_PORT="$AGENT_PORT" ;;
+    *) echo 'Usage: ./tests/smoke_joint.sh [disk|net|vsock]' >&2; exit 2 ;;
 esac
 code_bin=${VSCODE_BIN:-/Applications/Visual Studio Code.app/Contents/MacOS/Code}
 extensions=("$HOME"/.vscode/extensions/ms-vscode.cpptools-[0-9]*)

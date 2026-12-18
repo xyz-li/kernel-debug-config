@@ -49,6 +49,12 @@
       "problemMatcher": []
     },
     {
+      "label": "FC: Echo marker over vsock",
+      "type": "shell",
+      "command": "./dev.sh exec printf FC-VSOCK-TRACE-2026",
+      "problemMatcher": []
+    },
+    {
       "label": "FC: Ping Host from Guest",
       "type": "shell",
       "command": "./dev.sh net-ping",

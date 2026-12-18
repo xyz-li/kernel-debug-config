@@ -155,6 +155,86 @@ exports.run = async () => {
         assert.match(result.stdout, /1 packets transmitted, 1 received, 0% packet loss/);
     }
 
+    async function vsock() {
+        const driver = vscode.Uri.joinPath(folder('guest-linux').uri, 'net/vmw_vsock/virtio_transport.c');
+        const device = vscode.Uri.joinPath(folder('firecracker-source').uri, 'src/vmm/src/devices/virtio/vsock/device.rs');
+        const marker = 'FC-VSOCK-TRACE-2026';
+        const request = JSON.stringify({version: 1, op: 'exec', exec: {cmd: 'printf', args: [marker]}});
+        // The stream may combine the 5-byte Agent frame header with the JSON or deliver it separately.
+        await breakpoint(device, 'queue.add_used(index, used_len).unwrap_or_else(|err| {', 'self.rx_packet.hdr.len > 64');
+        await breakpoint(device, 'self.backend.send_pkt(&self.tx_packet);', 'self.tx_packet.hdr.len == 19');
+        await breakpoint(driver, 'virtio_transport_recv_pkt(&virtio_transport, skb);', 'skb->len > 64');
+        await breakpoint(driver, 'if (le64_to_cpu(hdr->dst_cid) == vsock->guest_cid) {', 'skb->len == 19');
+
+        const agentPort = Number(process.env.FC_JOINT_AGENT_PORT);
+        let hostPort, rxLength;
+        const packet = (side, rx) => async evaluate => {
+            const isGuest = side === guest;
+            const pkt = rx ? 'self.rx_packet' : 'self.tx_packet';
+            const hdr = isGuest ? '((struct virtio_vsock_hdr *)skb->head)->' : pkt + '.hdr.';
+            const number = async expr => Number(await evaluate(expr));
+            const len = await number(hdr + 'len');
+            const src = await number(hdr + 'src_port'), dst = await number(hdr + 'dst_port');
+            if (hostPort === undefined) {
+                hostPort = src;
+                rxLength = len;
+                assert(hostPort >= 2 ** 30 && hostPort < 2 ** 31);
+                assert(len === request.length || len === request.length + 5);
+            }
+            assert.equal(await number(hdr + 'op'), 5); // VIRTIO_VSOCK_OP_RW
+            assert.equal(await number(hdr + (isGuest ? 'type' : 'type_')), 1);
+            assert.equal(await number(hdr + 'src_cid'), rx ? 2 : 3);
+            assert.equal(await number(hdr + 'dst_cid'), rx ? 3 : 2);
+            assert.equal(src, rx ? hostPort : agentPort);
+            assert.equal(dst, rx ? agentPort : hostPort);
+            assert.equal(len, rx ? rxLength : marker.length);
+
+            let byte;
+            if (isGuest) {
+                assert.equal(await number('skb->len'), len);
+                assert.equal(await number('skb->data_len'), 0);
+                byte = i => '(int)skb->data[' + i + ']';
+            } else if (rx) {
+                const vecs = pkt + '.buffer.vecs';
+                const first = vecs + '.iov[' + vecs + '.start]';
+                assert.equal(await number('used_len'), 44 + len);
+                assert(await number(first + '.iov_len') >= 44 + len);
+                byte = i => '(' + first + '.iov_base as *const u8)[' + (44 + i) + '] as u32';
+            } else {
+                // ARM64 libc::iovec is a pair of pointer-sized words. TX has separate header and data.
+                const vecs = pkt + '.buffer.vecs';
+                const words = '(' + vecs + '.buf.inner.ptr.pointer.pointer as *const usize)';
+                assert.equal(await number(vecs + '.len'), 2);
+                assert.equal(await number(words + '[1]'), 44);
+                assert.equal(await number(words + '[3]'), len);
+                byte = i => '(' + words + '[2] as *const u8)[' + i + '] as u32';
+            }
+            const expected = rx ? request : marker;
+            const offset = len - expected.length;
+            const data = Buffer.alloc(len);
+            for (let i = 0; i < len; i++) data[i] = await number(byte(i));
+            if (offset) {
+                assert.equal(data[0], 1);
+                assert.equal(data.readUInt32BE(1), request.length);
+            }
+            assert.equal(data.toString('utf8', offset), expected);
+            log((rx ? '2:' : '3:') + src + (rx ? ' -> 3:' : ' -> 2:') + dst +
+                ' op=5 len=' + len + ' verified ' + marker);
+        };
+        const echo = cli('exec', 'printf', marker).catch(error => ({error}));
+        for (const [side, fn, file, rx] of [
+            [vmm, 'process_rx', device, true], [guest, 'virtio_transport_rx_work', driver, true],
+            [guest, 'virtio_transport_send_pkt', driver, false], [vmm, 'process_tx', device, false]
+        ]) {
+            const resume = await hit(side, fn, file, {}, packet(side, rx));
+            await resume();
+        }
+        const result = await echo;
+        if (result.error) throw result.error;
+        assert.equal(result.stdout, marker);
+        log('Host received ' + result.stdout);
+    }
+
     try {
         assert(await debug.startDebugging(root, 'FC: Joint Firecracker + Guest Linux'));
         const boot = await hit(guest, 'start_kernel', null, {});
@@ -173,6 +253,7 @@ exports.run = async () => {
 
         await delay(12000);
         if (process.env.FC_JOINT_TEST === 'net') await network();
+        else if (process.env.FC_JOINT_TEST === 'vsock') await vsock();
         else await disk();
         await debug.stopDebugging(sessions.get(guest));
         await waitFor(() => ended.has(guest) && ended.has(vmm), 'both debug sessions to stop');

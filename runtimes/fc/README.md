@@ -21,6 +21,21 @@ open -a "Visual Studio Code" output/debug.local.code-workspace
 
 **F9** 切换断点，**F5** 继续，**F10** 单步跳过，**F11** 单步进入。按 **Shift+F5** 停止，联合调试时两侧一起退出。
 
+## VirtIO vsock 收发断点
+
+1. 禁用旧断点，启动 **FC: Joint Firecracker + Guest Linux**，在 `start_kernel` 按 **F5** 继续。先在 `fc-debug` 终端确认 `./dev.sh exec uname -r` 返回 `6.18.68`，再设置条件断点。
+2. 打开 `firecracker-source/src/vmm/src/devices/virtio/vsock/device.rs` 和 `guest-linux/net/vmw_vsock/virtio_transport.c`。右键行号添加断点。
+
+| 命中顺序 | 源码位置 | 条件 |
+| --- | --- | --- |
+| ① Firecracker 向 Guest 交付请求 | `device.rs:210` · `process_rx` | `self.rx_packet.hdr.len > 64` |
+| ② Guest 收请求 | `virtio_transport.c:664` · `virtio_transport_rx_work` | `skb->len > 64` |
+| ③ Guest 发回标记 | `virtio_transport.c:250` · `virtio_transport_send_pkt` | `skb->len == 19` |
+| ④ Firecracker 向 Host 转发标记 | `device.rs:243` · `process_tx` | `self.tx_packet.hdr.len == 19` |
+
+3. 运行任务 **FC: Echo marker over vsock**，或执行 `./dev.sh exec printf FC-VSOCK-TRACE-2026`。测试期间不要同时执行其他 `./dev.sh exec` 命令。
+4. 每次命中按 **F5** 继续。终端应输出 `FC-VSOCK-TRACE-2026`。禁用断点后按 **Shift+F5** 停止。参见[包头与数据核对方法](IMPLEMENTATION.md#验证-vsock-双向数据)。
+
 ## VirtIO 网络收发断点
 
 1. 禁用旧断点，选择 **FC: Joint Firecracker + Guest Linux**，按 **F5**。停在 `start_kernel` 后再按 **F5**。等 `./dev.sh exec uname -r` 返回 `6.18.68`。
